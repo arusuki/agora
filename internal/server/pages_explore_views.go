@@ -40,6 +40,8 @@ type mapView struct {
 	Skipped     []postLine
 	Idle        []markLine
 	Made        []madeView
+	// Draw is what the script draws, nil for a map in lists alone.
+	Draw *drawView
 }
 
 // typeView is a type as the map shows it.
@@ -396,17 +398,22 @@ func (g *mapper) step(id int64) *mapStepView {
 
 // word is what the map says of a step.
 func (g *mapper) word(w post.MapWord) wordView {
-	v := wordView{Phrase: w.Phrase()}
+	v := wordView{Phrase: phrase(w)}
 	for _, s := range w.Steps {
 		v.Steps = append(v.Steps, g.link(s))
-	}
-	if w.Kind == post.WordAnew && len(v.Steps) > 0 {
-		v.Phrase += ", and informs"
 	}
 	if w.Post != nil {
 		v.Post = *w.Post
 	}
 	return v
+}
+
+// phrase is what the page says for a word, before the steps that it names.
+func phrase(w post.MapWord) string {
+	if w.Kind == post.WordAnew && len(w.Steps) > 0 {
+		return w.Phrase() + ", and informs"
+	}
+	return w.Phrase()
 }
 
 // post is a post of a step.

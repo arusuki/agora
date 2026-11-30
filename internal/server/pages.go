@@ -20,8 +20,9 @@ import (
 //go:embed templates static
 var files embed.FS
 
-// security is the Content-Security-Policy of every page: pages run no
-// scripts and load nothing from other origins.
+// security is the Content-Security-Policy of every page but the map's, whose
+// script may run (see policyFor): pages run no scripts and load nothing from
+// other origins.
 const security = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; " +
 	"frame-ancestors 'none'; base-uri 'none'"
 
@@ -32,6 +33,8 @@ type pages struct {
 	forms  bool
 	tmpl   map[string]*template.Template
 	static http.Handler
+	// drawings are the maps that the boards' pages draw.
+	drawings drawings
 }
 
 func newPages(s *server) *pages {

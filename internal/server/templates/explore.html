@@ -1,4 +1,8 @@
 {{define "content"}}
+{{- if .Draw}}
+{{template "map-draw" .}}
+{{- end}}
+<div id="map-lists">
 <div class="page-head">
   <div>
     <h1>Map</h1>
@@ -90,7 +94,7 @@
   {{- end}}
 </ol>
 {{- if .Unplaced}}
-<details class="card map-box">
+<details class="card map-box" data-panel>
   <summary>Not placed <span class="count">{{len .Unplaced}}</span></summary>
   <ul class="map-list">
     {{- range .Unplaced}}
@@ -100,7 +104,7 @@
 </details>
 {{- end}}
 {{- if .Skipped}}
-<details class="card map-box">
+<details class="card map-box" data-panel>
   <summary>Left out <span class="count">{{len .Skipped}}</span></summary>
   <ul class="map-list">
     {{- range .Skipped}}
@@ -110,7 +114,7 @@
 </details>
 {{- end}}
 {{- if .Idle}}
-<details class="card map-box">
+<details class="card map-box" data-panel>
   <summary>Marks without effect <span class="count">{{len .Idle}}</span></summary>
   <ul class="map-list">
     {{- range .Idle}}
@@ -129,7 +133,7 @@
 </details>
 {{- end}}
 {{- if .Made}}
-<details class="card map-box">
+<details class="card map-box" data-panel>
   <summary>Changes that can be taken back <span class="count">{{len .Made}}</span></summary>
   <ul class="map-list">
     {{- range .Made}}
@@ -146,7 +150,43 @@
 {{template "mark-options" .Defs}}
 {{- end}}
 {{- end}}
+</div>
+{{- with .Draw}}
+<script type="application/json" id="map-asked">{{.Asked}}</script>
+<script type="application/json" id="map-data">{{.Data}}</script>
+<script src="/static/explore.js" nonce="{{.Nonce}}" defer></script>
+{{- end}}
 {{end}}
+
+{{define "map-draw"}}<section class="draw" id="draw" aria-label="The map, drawn" hidden>
+  <svg id="draw-svg" role="tree" aria-label="Main line"><g id="draw-world"><g id="draw-links"></g><g id="draw-ties"></g><g id="draw-nodes"></g></g></svg>
+  <div class="draw-hud draw-tl" id="draw-types" role="group" aria-label="Show the findings of these types"></div>
+  <div class="draw-hud draw-tr" id="draw-tools">
+    <span id="draw-hits" role="status"></span>
+    <input id="draw-q" type="search" placeholder="Find" aria-label="Find steps and findings" autocomplete="off">
+    <button type="button" id="draw-first">Before you start</button>
+    <button type="button" id="draw-waits">Waiting</button>
+    <button type="button" id="draw-more">More</button>
+    <a class="draw-lists" href="{{.At "explore"}}?view=lists{{if .Back}}&amp;at={{.Back.ID}}{{end}}">Lists</a>
+  </div>
+  <div class="draw-bottom" id="draw-bottom">
+  <div class="draw-hud draw-bl">
+    <button type="button" id="draw-play" aria-label="Play how the map grew">▶</button>
+    <input id="draw-time" type="range" min="0" value="0" step="1" aria-label="Look back to a post">
+    <output id="draw-when"></output>
+  </div>
+  <p class="draw-how" id="draw-how" hidden><span><i class="draw-key draw-key-way"></i>the way to now</span><span><i class="draw-key"></i>tried beside it</span><span><b>−</b> folds, <b>+3</b> unfolds</span><span>a <b>title</b> shows its findings</span></p>
+  <div class="draw-hud draw-br">
+    <span class="draw-pan" role="group" aria-label="Move the map"><button type="button" id="draw-left" aria-label="Move to the left">←</button><button type="button" id="draw-up" aria-label="Move up">↑</button><button type="button" id="draw-down" aria-label="Move down">↓</button><button type="button" id="draw-right" aria-label="Move to the right">→</button></span>
+    <button type="button" id="draw-all">Close all</button>
+    <button type="button" id="draw-out" aria-label="Zoom out">−</button>
+    <button type="button" id="draw-fit">Whole map</button>
+    <button type="button" id="draw-in" aria-label="Zoom in">+</button>
+  </div>
+  </div>
+  <div id="draw-tip" hidden></div>
+  <aside id="draw-card" aria-label="Details" hidden></aside>
+</section>{{end}}
 
 {{define "map-finding"}}{{$page := .Page}}<li class="finding" title="{{.Given}}"><span class="shape {{.Shape}} {{.Color}}" aria-hidden="true"></span><span class="sr">{{.Name}}: </span><a href="{{$page.InThread .Thread .Post}}">{{.Title}}</a>
   {{- if .Text}} <span class="map-text">{{range .Text}}{{if .To}}<a class="ref" href="{{$page.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</span>{{end}}
@@ -234,7 +274,7 @@
   <h4>Posts</h4>
   <ul class="mstep-posts">
   {{- range .Posts}}{{$post := .}}
-  <li>
+  <li data-post="{{.ID}}">
   <div class="mpost"><a href="{{$page.InThread .Thread .ID}}">#{{.ID}} {{.Heading}}</a>
   <span class="mpost-by">{{$page.Icon .Who.Harness}}{{template "who" .Who}} <time datetime="{{.Created.ISO}}" title="{{.Created.Abs}}">{{.Created.Rel}}</time></span></div>
   {{- if .Marks}}

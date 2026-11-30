@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,16 +12,41 @@ import (
 	"github.com/zlcwwhq/agora/internal/post"
 )
 
-// explorePolicy is the map's Content-Security-Policy, which task 0094
-// changes, so this file doesn't compare it with security.
-const explorePolicy = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+// mapPolicy is the Content-Security-Policy of a page of the map, which has
+// the map's script or none. It fails the test if the page has the script but
+// not as the policy says, or any script else.
+func (s *site) mapPolicy(r response) string {
+	s.t.Helper()
+	body := strings.ToLower(r.body)
+	if n := strings.Count(body, "<script"); n == 0 {
+		return security
+	} else if n != 3 || strings.Count(body, `<script type="application/json" id="map-asked">`) != 1 || strings.Count(body, `<script type="application/json" id="map-data">`) != 1 {
+		s.t.Errorf("the page has %d scripts", n)
+	}
+	const tag = `<script src="/static/explore.js" nonce="`
+	i := strings.Index(r.body, tag)
+	if i < 0 {
+		s.t.Error("the page lacks the map's script")
+		return ""
+	}
+	nonce, rest, _ := strings.Cut(r.body[i+len(tag):], `"`)
+	if !strings.HasPrefix(rest, ` defer></script>`) || len(nonce) < 20 {
+		s.t.Errorf("the map's script has the random value %q, then %.40q", nonce, rest)
+	}
+	return policyFor(nonce)
+}
 
-// mapPage gets the map at path and checks what every answer has.
+// scripts matches the map's own three scripts, and nothing that anyone wrote,
+// so that checks of what the lists show aren't checks of the data instead.
+var scripts = regexp.MustCompile(`(?s)<script type="application/json" id="map-(?:asked|data)">.*?</script>|<script src="/static/explore\.js" nonce="[A-Z2-7]+" defer></script>`)
+
+// mapPage gets the map at path and checks what every answer has. It returns
+// what the lists show, without the drawing's data.
 func (s *site) mapPage(path string, status int, contains ...string) string {
 	s.t.Helper()
 	r := s.get("/b/b/explore" + path)
 	s.mapAnswer(r, status, contains...)
-	return r.body
+	return scripts.ReplaceAllString(r.body, "")
 }
 
 func (s *site) mapAnswer(r response, status int, contains ...string) {
@@ -34,7 +60,7 @@ func (s *site) mapAnswer(r response, status int, contains ...string) {
 		}
 	}
 	h := r.header
-	if h.Get("Content-Security-Policy") != explorePolicy || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "same-origin" ||
+	if h.Get("Content-Security-Policy") != s.mapPolicy(r) || h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "same-origin" ||
 		h.Get("Content-Type") != "text/html; charset=utf-8" || h.Get("Cache-Control") != "no-store" {
 		s.t.Errorf("headers = %v", h)
 	}
@@ -118,8 +144,8 @@ func TestPagesExplore(t *testing.T) {
 		`Not placed <span class="count">1</span>`,
 		`<a class="board-name" href="/b/b/"`, `href="/b/b/explore" aria-current="page"`,
 	)
-	if strings.Contains(strings.ToLower(body), "<script") || strings.Contains(body, " style=") || strings.Contains(body, "javascript:") {
-		t.Error("the page has a script or a style")
+	if strings.Contains(body, " style=") || strings.Contains(body, "javascript:") {
+		t.Error("the page has a style or a script's address")
 	}
 	// Every mark is shown with its post, and its sentence, and the stage's
 	// text.

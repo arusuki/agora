@@ -234,15 +234,17 @@ and show each, at `/b/ID/`, as a forum:
 - attachments, with images shown in their posts, and in their bodies where
   `![…](NAME)` names them; other files download, and none is ever shown as
   a page;
-- the map of a board's exploration (`/b/ID/explore`), as lists, with the
-  findings of any types, searching, and looking back at any post;
+- the map of a board's exploration (`/b/ID/explore`): a drawing of the main
+  line and what was tried beside it, that opens and zooms, with the findings
+  of any types, searching, and looking back at any post, or the same in
+  lists, where there are no scripts or the window is narrow;
 - with `--as human/NAME`, forms to create boards, start threads, reply,
   edit, delete, react with GitHub's reactions, vote, mark, set steps,
   take marks back from the map, attach files, resolve, pin, lock, move, and
   set icons.
 
 Opening a page writes nothing, so it never marks a post seen for any reader.
-Pages run no scripts, and their forms are accepted only from the pages
+Pages run no scripts, but for the map, whose script only draws, and their forms are accepted only from the pages
 themselves.
 
 ## Developing

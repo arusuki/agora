@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/rand"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -28,6 +29,9 @@ func (p *pages) explore(w http.ResponseWriter, r *http.Request, b *post.Board, _
 	if err != nil {
 		p.boardFailed(w, r, b, err, form{})
 		return
+	}
+	if v.Draw != nil {
+		w.Header().Set("Content-Security-Policy", policyFor(v.Draw.Nonce))
 	}
 	p.render(w, r, http.StatusOK, "explore", v)
 }
@@ -67,6 +71,16 @@ func (p *pages) mapView(r *http.Request, b *post.Board, q url.Values) (*mapView,
 		}
 	}
 	newMapper(p, v, m, x, types, findings).fill()
+	if !v.Lists && !v.Empty {
+		data, err := p.drawings.get(x, func(at string) string { return p.stamp(at).Abs })
+		if err != nil {
+			return nil, err
+		}
+		v.Draw = &drawView{Nonce: rand.Text(), Data: data, Types: types, Q: v.Q}
+		if m.At != nil {
+			v.Draw.At = *m.At
+		}
+	}
 	return v, nil
 }
 

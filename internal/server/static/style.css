@@ -1,4 +1,4 @@
-/* agora's web interface. Pages run no scripts; the theme follows the system. */
+/* agora's web interface. Pages run no scripts, but for the map; the theme follows the system. */
 
 :root {
   --bg: #f5f6f8;
@@ -788,3 +788,107 @@ input[type="file"] { font: inherit; font-size: 13.5px; color: var(--text-2); }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* The map, drawn. The script shows it in place of the lists. */
+.drawing body { overflow: hidden; }
+.drawing .page { max-width: none; padding: 0; }
+.drawing .foot { display: none; }
+[hidden] { display: none !important; }
+.draw { --paper: #fbfcfe; --grid: #dfe4ee; --ink: #1a2030; --twig: #8d95a8; --cap: #667085; --ease: cubic-bezier(.22, .8, .25, 1); position: relative; height: calc(100vh - var(--draw-top, 64px)); height: calc(100dvh - var(--draw-top, 64px)); overflow: hidden; background: var(--paper); }
+@media (prefers-color-scheme: dark) { .draw { --paper: #0e1219; --grid: #222a38; --ink: #e6e9f0; --twig: #5d6880; --cap: #98a1b5; } }
+.k-red { --h: 352; --c: hsl(352 62% var(--l-fill)); } .k-green { --c: hsl(142 62% var(--l-fill)); } .k-violet { --c: hsl(262 62% var(--l-fill)); } .k-amber { --c: hsl(38 62% var(--l-fill)); } .k-gray { --c: hsl(0 0% var(--l-fill)); }
+#draw-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; }
+#draw-svg.drag { cursor: grabbing; }
+#draw-links path, #draw-ties path { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
+#draw-links .lf { stroke: var(--c); stroke-width: 1.6; }
+#draw-links .trunk, #draw-links .way { stroke-width: 7; }
+#draw-links .side { stroke: var(--twig); stroke-width: 1.8; }
+#draw-links path.on { stroke: var(--accent); }
+#draw-links .lf.on { stroke: var(--c); }
+#draw-ties path { stroke: var(--accent); stroke-width: 1.8; stroke-dasharray: 5 5; opacity: .75; }
+.nd { cursor: pointer; outline: none; }
+.nd text { font: 500 15px var(--sans); fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 5px; stroke-linejoin: round; }
+.nd .ring { fill: var(--paper); stroke: var(--ink); stroke-width: 2.5; transition: fill .25s; }
+.nd.open > .ring { fill: var(--ink); }
+.nd .hit { fill: transparent; }
+.nd:focus-visible .ring, .nd:focus-visible .d, .nd.found .d, .nd.found > .ring { stroke: var(--accent); stroke-width: 4; }
+.nd.stage text.t { font: 700 20px var(--sans); text-anchor: middle; }
+.nd.stage text.o { font: 400 14px var(--sans); fill: var(--text-2); text-anchor: middle; }
+.nd.stage .ring { stroke-width: 6; }
+.nd.now > .ring { stroke: var(--accent); }
+.nd .pulse { fill: none; stroke: var(--accent); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: draw-pulse 2.4s var(--ease) infinite; }
+@keyframes draw-pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(2); opacity: 0; } }
+.nd.step text.t { font: 500 15px var(--sans); }
+.nd.step text.c { font: 400 13px var(--sans); fill: var(--cap); }
+.nd.step:hover text.c { fill: var(--text-2); }
+.nd.step:not(.way) > .ring { stroke: var(--text-2); stroke-width: 2; }
+.nd.way > .ring { stroke-width: 3.5; }
+.nd.way text.t { font-weight: 620; }
+.nd.bare text.t { font-style: italic; font-weight: 400; fill: var(--cap); }
+.nd.bare > .ring { stroke: var(--twig); }
+.nd.waiting > .ring { stroke-dasharray: 3 3; }
+.nd.finding text { font-size: 13.5px; font-weight: 400; }
+.nd.finding circle.d { fill: var(--c); }
+.nd:hover text { fill: var(--accent); }
+.nd.finding:hover text { fill: var(--c); }
+.nd.sw text { font: 600 13px var(--sans); fill: var(--text-2); stroke: none; text-anchor: middle; }
+.nd.sw rect.b { fill: var(--paper); stroke: var(--text-3); stroke-width: 1.5; }
+.nd.sw:hover rect.b, .nd.sw:focus-visible rect.b { stroke: var(--accent); fill: var(--accent); }
+.nd.sw:hover text, .nd.sw:focus-visible text { fill: var(--on-accent); }
+.nd.sw.closed rect.b { stroke: var(--ink); stroke-width: 2; }
+.nd.sw.closed text { fill: var(--ink); }
+.nd.sw.closed:hover text, .nd.sw.closed:focus-visible text { fill: var(--on-accent); }
+.nd.sw.one rect.b, .nd.sw.one text { opacity: 0; }
+.nd.sw.one:hover rect.b, .nd.sw.one:hover text, .nd.sw.one:focus-visible rect.b, .nd.sw.one:focus-visible text { opacity: 1; }
+.nd.more rect.b { fill: var(--paper); stroke: var(--grid); stroke-width: 1.4; }
+.nd.more text { font: 500 13px var(--sans); fill: var(--text-2); stroke: none; }
+.nd.more:hover rect.b { stroke: var(--accent); }
+.nd .info { display: none; }
+.nd.open > .info { display: inline; }
+.nd .info circle { fill: var(--paper); stroke: var(--text-3); stroke-width: 1.4; }
+.nd .info text { font: 600 11px var(--sans); text-anchor: middle; fill: var(--text-3); stroke: none; }
+.nd .info:hover circle { stroke: var(--accent); fill: var(--accent); }
+.nd .info:hover text { fill: var(--on-accent); }
+.far .nd.finding text, .far .nd.step text.c { opacity: 0 !important; }
+.far .nd.sw text { opacity: 0; }
+.farther .nd.step text { opacity: 0 !important; }
+.draw-hud { position: absolute; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.draw-tl { left: 24px; top: 18px; max-width: calc(50% - 40px); }
+.draw-tr { right: 24px; top: 18px; justify-content: flex-end; max-width: calc(50% - 40px); }
+.draw-bottom { position: absolute; left: 24px; right: 24px; bottom: 20px; display: flex; flex-wrap: wrap-reverse; justify-content: space-between; align-items: center; gap: 8px 12px; pointer-events: none; }
+.draw-bottom > * { pointer-events: auto; }
+.draw-bottom .draw-hud { position: static; }
+.draw-hud button, .draw-lists { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 13px; border: 1px solid var(--grid); border-radius: 18px; background: var(--paper); color: var(--text-2); font: 500 13.5px var(--sans); cursor: pointer; text-decoration: none; }
+.draw-hud button:hover, .draw-lists:hover { color: var(--accent); border-color: var(--accent); }
+.draw-hud button[aria-pressed=true] { border-color: var(--c); color: var(--text); background: color-mix(in srgb, var(--c) 14%, var(--paper)); }
+.draw-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
+.draw-dot.square { border-radius: 1px; }
+.draw-dot.diamond { width: 8px; height: 8px; border-radius: 1px; transform: rotate(45deg); }
+#draw-q { width: 190px; height: 36px; padding: 0 14px; border: 1px solid var(--grid); border-radius: 18px; background: var(--paper); color: var(--text); font: 14px var(--sans); }
+#draw-hits { font-size: 13px; color: var(--text-3); }
+.draw-hud .draw-pan { display: inline-flex; gap: 2px; }
+.draw-pan button { min-width: 30px; padding: 0 8px; justify-content: center; }
+#draw-time { width: 160px; accent-color: var(--accent); }
+#draw-when { font: 500 13px var(--sans); color: var(--text-2); font-variant-numeric: tabular-nums; }
+.draw-how { display: flex; gap: 14px; margin: 0; padding: 6px 16px; border: 1px solid var(--grid); border-radius: 16px; background: var(--paper); font: 13px/20px var(--sans); color: var(--text-2); white-space: nowrap; }
+.draw-how b { color: var(--text); font-weight: 620; }
+.draw-key { display: inline-block; vertical-align: middle; width: 22px; height: 2px; margin-right: 6px; border-radius: 2px; background: var(--twig); }
+.draw-key-way { height: 5px; background: var(--ink); }
+#draw-tip { position: fixed; z-index: 30; max-width: 340px; pointer-events: none; background: var(--ink); color: var(--paper); padding: 11px 15px; border-radius: 12px; font-size: 13.5px; line-height: 21px; overflow-wrap: anywhere; }
+#draw-tip b { display: block; font-size: 14px; }
+#draw-tip small { display: block; opacity: .65; margin-top: 3px; }
+#draw-card { position: absolute; z-index: 20; top: 72px; right: 24px; width: min(400px, calc(100vw - 32px)); max-height: calc(100% - 150px); overflow: auto; background: var(--paper); border: 1px solid var(--grid); border-radius: 16px; box-shadow: var(--shadow-lg); padding: 20px 24px; overflow-wrap: anywhere; animation: draw-in .28s var(--ease); }
+@keyframes draw-in { from { transform: translateY(10px); opacity: 0; } }
+#draw-card h3 { margin: 2px 34px 8px 0; font-size: 18px; }
+#draw-card .draw-k { margin: 0; font-size: 13px; font-weight: 620; color: var(--c, var(--text-3)); }
+#draw-card .draw-text { margin: 0 0 12px; line-height: 1.6; }
+#draw-card .draw-cap { margin: 0 0 4px; font-size: 13.5px; color: var(--text-2); }
+#draw-card .draw-of { font-size: 13px; }
+#draw-card .draw-post { padding: 8px 0; border-top: 1px solid var(--grid); font-size: 13.5px; }
+#draw-card .draw-post small { display: block; color: var(--text-3); }
+#draw-card .draw-x { position: absolute; right: 14px; top: 14px; width: 30px; height: 30px; border: 0; border-radius: 50%; background: none; color: var(--text-2); font-size: 17px; cursor: pointer; }
+#draw-card .draw-x:hover { background: var(--grid); }
+#draw-card .draw-more, #draw-card .map-box { margin-top: 12px; padding: 0; border: 0; box-shadow: none; background: none; }
+#draw-card .map-box > summary { padding: 0 0 8px; font-weight: 650; }
+#draw-card .finding { padding: 4px 0; border-top: 1px solid var(--grid); }
+@media (prefers-reduced-motion: reduce) { .draw *, .nd .pulse { animation: none !important; transition: none !important; } }
