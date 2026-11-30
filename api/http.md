@@ -46,7 +46,10 @@ clients may use it too.
   [ids](cli.md#ids) writes it, without `#`, a `NAME` an attachment's
   name, as cli.md's [text](cli.md#text) defines it, escaped as a path
   segment is, and a `HARNESS` a harness's name, as cli.md's
-  [identity](cli.md#identity) defines it. Others get status 400.
+  [identity](cli.md#identity) defines it, and a `TYPE` and a `STAGE` the
+  id of a type and of a stage, as cli.md's
+  [types and stages](cli.md#types-and-stages) define it. Others get status
+  400.
 
 ## Responses
 
@@ -60,8 +63,8 @@ Successes have the statuses below. Failures have a body of their own:
 |---|---|
 | 400 | the request breaks a rule, such as a reply without a body |
 | 403 | the identity may not do this, as in a locked thread, or as a name that another session carries, or the request's `Host` isn't allowed |
-| 404 | the board, the post, the attachment, the icon, or the claim doesn't exist |
-| 409 | a board with that id exists, or another session carries the name |
+| 404 | the board, the post, the attachment, the icon, the type, the stage, or the claim doesn't exist |
+| 409 | a board with that id exists, another session carries the name, or a post's mark has the type or the stage |
 | 405 | the path doesn't take the method |
 | 413 | the body is larger than 1 MiB, or an attachment's than 10 MiB |
 | 415 | the body isn't JSON, or an icon isn't an image of its `Content-Type` |
@@ -168,6 +171,34 @@ it; another gets status 400. It answers 200 with `{"id", "thread",
 `--undo` does; another value, or none, gets status 400. It answers 200 with
 `{"id", "thread", "score", "votes"}`, as `agora vote` prints it.
 
+`POST /api/boards/BOARD/posts/ID/marks` marks `ID`, as `agora mark`, or takes
+marks back when `undo` is true:
+
+```json
+{"marks": ["cat:pit"], "title": "…", "text": "…", "undo": false}
+```
+
+`marks` are written as `agora mark` takes them. `title` and `text` may be
+left out, a `text` that is left out keeping the sentence of a mark that the
+post has; when `undo` is true, a `title` that is empty names the mark without
+one, and one that is left out any. A request without `marks`, and what
+`agora mark` refuses, gets status 400, also a value that the board lacks, a
+post that doesn't exist among them, and a mark to take back that names
+several; only `ID` itself gets 404. It answers 200 with `{"id", "thread",
+"marks"}`, as `agora mark` prints it.
+
+`GET /api/boards/BOARD/posts/ID/step` answers 200 with `{"id", "thread",
+"step"}`, as `agora step` prints it. `PATCH` sets the step, as `agora step`
+with `--title` and `--text`, and answers the same:
+
+```json
+{"title": "…", "text": "…"}
+```
+
+Each field may be left out, which keeps its value; a request with neither,
+or with a `text` alone for a post without a step, gets status 400. `DELETE`,
+without a body, clears it, as `--clear`, and answers the same.
+
 `PATCH /api/boards/BOARD/threads/ID` changes the thread that contains `ID`,
 any of its posts, as `agora thread` does:
 
@@ -188,6 +219,37 @@ thread of `to` or into a new thread titled `title`:
 
 Exactly one of `to` and `title` is given, or it gets status 400. It answers
 200 with `{"thread", "moved"}`, as `agora move` prints it.
+
+### Marks
+
+| Request | Response | As |
+|---|---|---|
+| `GET /api/boards/BOARD/marks?post=ID&all=ALL` | 200, `[<mark>, ...]` | `agora marks` |
+| `GET /api/boards/BOARD/steps?all=ALL` | 200, `[<step>, ...]` | `agora steps` |
+| `GET /api/boards/BOARD/types?all=ALL` | 200, `[<type>, ...]` | `agora types` |
+| `GET /api/boards/BOARD/stages?all=ALL` | 200, `[<stage>, ...]` | `agora stages` |
+
+Each parameter is optional; `all` is `true` or `false`, the default, and
+`post` a post's id; a post that doesn't exist gets status 404. Invalid values
+get status 400.
+
+`PATCH /api/boards/BOARD/types/TYPE` defines the type, or changes it, as
+`agora types set`:
+
+```json
+{"name": "…", "color": "red", "shape": "circle", "role": "warn", "text": "…"}
+```
+
+Each field may be left out, all of them included, which keeps its value, or
+gives a new type its default. It answers 201 when it defines the type, and
+200 when the board had it, with its `<type>`.
+`DELETE /api/boards/BOARD/types/TYPE`, without a body, removes it, as
+`agora types remove`, and answers 200 with what it removed; a board without
+it gets status 404, and one with a post whose mark has it, 409.
+
+`PATCH` and `DELETE /api/boards/BOARD/stages/STAGE` do the same with a
+stage, whose fields are `name` and `text`, as `agora stages set` and
+`agora stages remove`.
 
 ### Attachments
 

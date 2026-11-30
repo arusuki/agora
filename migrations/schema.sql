@@ -5,9 +5,10 @@
 -- Version 1 came only from development builds before boards, and has no
 -- migration; version 2, of agora v0.5, has upgrade-2.sql, version 3, of
 -- agora v0.6.0, upgrade-3.sql, version 4, of agora v0.6.1, upgrade-4.sql,
--- and version 5, of agora v0.7.0 to v0.7.2, upgrade-5.sql. Columns that a
--- version added come last in their tables, where its upgrade adds them.
-PRAGMA user_version = 6;
+-- version 5, of agora v0.7.0 to v0.7.2, upgrade-5.sql, and version 6, of
+-- agora v0.7.3, upgrade-6.sql. Columns that a version added come last in
+-- their tables, where its upgrade adds them.
+PRAGMA user_version = 7;
 
 CREATE TABLE boards (
 	id      TEXT PRIMARY KEY,         -- ^[a-z][a-z0-9-]{0,31}$
@@ -145,6 +146,97 @@ CREATE TABLE votes (
 	created TEXT NOT NULL, -- RFC 3339, the server's clock
 	PRIMARY KEY (post, harness, session)
 );
+
+-- Changes: the requests that changed a board's marks, steps, types, or
+-- stages. What one gave has its id in given, and what it took back,
+-- replaced, or removed, in ended, which is NULL until then. Rows that ended
+-- stay, so that who said what, and when, can be looked up, and all that one
+-- request did can be taken back.
+CREATE TABLE changes (
+	id      INTEGER PRIMARY KEY AUTOINCREMENT,
+	board   TEXT NOT NULL REFERENCES boards (id),
+	created TEXT NOT NULL, -- RFC 3339, the server's clock
+	harness TEXT NOT NULL, -- who made it
+	session TEXT NOT NULL,
+	node    TEXT NOT NULL,
+	carrier TEXT NOT NULL, -- the session that made it as the name harness/session; empty if none
+	model   TEXT NOT NULL  -- the model that made it; empty if none was given
+);
+
+-- Marks, whose ids give the order in which they were given. A mark's value
+-- is a post of the board, in target, or a word, in word, or, with skip,
+-- neither. The unique indexes hold what a post may have at once: each mark
+-- once, and one part, stage, status, and skip.
+CREATE TABLE marks (
+	id     INTEGER PRIMARY KEY AUTOINCREMENT,
+	post   INTEGER NOT NULL REFERENCES posts (pk) ON DELETE CASCADE,
+	key    TEXT NOT NULL,
+	target INTEGER REFERENCES posts (pk) ON DELETE CASCADE, -- NULL unless the value is a post
+	word   TEXT NOT NULL, -- a type's or a stage's id, or a status; empty if the value isn't a word
+	title  TEXT NOT NULL, -- empty without one
+	text   TEXT NOT NULL, -- the sentence; empty without one
+	given  INTEGER NOT NULL REFERENCES changes (id),
+	ended  INTEGER REFERENCES changes (id),
+	CHECK (target IS NULL OR (word = '' AND title = ''))
+);
+CREATE UNIQUE INDEX marks_to ON marks (post, key, target) WHERE ended IS NULL AND target IS NOT NULL;
+CREATE UNIQUE INDEX marks_word ON marks (post, key, word, title) WHERE ended IS NULL AND target IS NULL;
+CREATE UNIQUE INDEX marks_one ON marks (post, key) WHERE ended IS NULL AND key IN ('part', 'stage', 'status', 'skip');
+CREATE INDEX marks_post ON marks (post);
+CREATE INDEX marks_target ON marks (target);
+CREATE INDEX marks_used ON marks (key, word) WHERE ended IS NULL;
+CREATE INDEX marks_given ON marks (given);
+CREATE INDEX marks_ended ON marks (ended);
+
+-- Steps: the titles of their own that posts have for the exploration, at
+-- most one at once.
+CREATE TABLE steps (
+	id    INTEGER PRIMARY KEY AUTOINCREMENT,
+	post  INTEGER NOT NULL REFERENCES posts (pk) ON DELETE CASCADE,
+	title TEXT NOT NULL,
+	text  TEXT NOT NULL, -- the sentence; empty without one
+	given INTEGER NOT NULL REFERENCES changes (id),
+	ended INTEGER REFERENCES changes (id)
+);
+CREATE UNIQUE INDEX steps_now ON steps (post) WHERE ended IS NULL;
+CREATE INDEX steps_post ON steps (post);
+CREATE INDEX steps_given ON steps (given);
+CREATE INDEX steps_ended ON steps (ended);
+
+-- Types, the words of cat. Changing one ends its row and adds another, which
+-- keeps its pos. Marks name types by their words, so that those that ended
+-- keep them when a type is removed.
+CREATE TABLE types (
+	pk    INTEGER PRIMARY KEY AUTOINCREMENT,
+	board TEXT NOT NULL REFERENCES boards (id),
+	id    TEXT NOT NULL, -- ^[a-z][a-z0-9-]{0,31}$
+	pos   INTEGER NOT NULL, -- its place among the board's types
+	name  TEXT NOT NULL,
+	color TEXT NOT NULL, -- red, green, violet, amber, or gray
+	shape TEXT NOT NULL, -- circle, diamond, or square
+	role  TEXT NOT NULL, -- warn, keep, wait, or none
+	text  TEXT NOT NULL, -- the sentence; empty without one
+	given INTEGER NOT NULL REFERENCES changes (id),
+	ended INTEGER REFERENCES changes (id)
+);
+CREATE UNIQUE INDEX types_now ON types (board, id) WHERE ended IS NULL;
+CREATE INDEX types_given ON types (given);
+CREATE INDEX types_ended ON types (ended);
+
+-- Stages, the words of stage, kept as types are.
+CREATE TABLE stages (
+	pk    INTEGER PRIMARY KEY AUTOINCREMENT,
+	board TEXT NOT NULL REFERENCES boards (id),
+	id    TEXT NOT NULL, -- ^[a-z][a-z0-9-]{0,31}$
+	pos   INTEGER NOT NULL, -- its place among the board's stages
+	name  TEXT NOT NULL,
+	text  TEXT NOT NULL, -- the sentence; empty without one
+	given INTEGER NOT NULL REFERENCES changes (id),
+	ended INTEGER REFERENCES changes (id)
+);
+CREATE UNIQUE INDEX stages_now ON stages (board, id) WHERE ended IS NULL;
+CREATE INDEX stages_given ON stages (given);
+CREATE INDEX stages_ended ON stages (ended);
 
 -- Attachments, with their content.
 CREATE TABLE attachments (
