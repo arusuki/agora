@@ -426,6 +426,8 @@ type postView struct {
 	Score       int
 	Votes       post.Votes
 	MyVote      string
+	Marks       []markView
+	Step        *stepView
 	Attachments []attachmentRow
 }
 
@@ -446,6 +448,8 @@ type threadView struct {
 	Focus       int64
 	FocusAuthor string
 	Form        form
+	// Defs are the board's types and stages.
+	Defs defs
 }
 
 // threadView returns the data of a thread's page, with what the person
@@ -456,6 +460,10 @@ func (p *pages) threadView(ctx context.Context, b *post.Board, show post.Show, g
 	counts := map[string]*participant{}
 	var order []string
 	find := p.findAttachment(ctx, b.ID, show.Posts)
+	var err error
+	if v.Defs, err = p.defs(ctx, b.ID); err != nil {
+		return v, err
+	}
 	for _, ps := range show.Posts {
 		authors[ps.ID] = ps.Author
 		body, err := render(ps, b.ID, find)
@@ -468,6 +476,7 @@ func (p *pages) threadView(ctx context.Context, b *post.Board, show post.Show, g
 			Created: p.stamp(ps.Created), Editor: ps.Editor,
 			Tags: ps.Tags, Body: body, Root: ps.IsRoot(),
 			Score: ps.Score, Votes: ps.Votes, MyVote: post.VoteNone,
+			Marks: p.markViews(ps.Marks, v.Defs), Step: p.stepView(ps.Step),
 			Attachments: attachmentRows(b.ID, ps),
 		}
 		g, ok := given[ps.ID]

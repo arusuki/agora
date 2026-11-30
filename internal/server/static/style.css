@@ -387,6 +387,40 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 .replyto:hover { border-left-color: var(--accent); text-decoration: none; }
 .body { padding: 14px 18px 4px; }
 .post-tags { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 18px 12px; }
+/* A post's step, above its body, and its marks, under it */
+.step {
+  margin: 12px 18px 0; padding: 7px 12px; border-radius: 6px; background: var(--surface-2);
+  font-size: 14px; color: var(--text-2); overflow-wrap: anywhere;
+}
+.step b { color: var(--text); }
+.step-key, .mark-key { font-weight: 600; color: var(--text-3); }
+.step-key { margin-right: 4px; }
+.marks { list-style: none; margin: 0; padding: 4px 18px 12px; display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13.5px; }
+.mark { max-width: 100%; min-width: 0; color: var(--text-2); overflow-wrap: anywhere; line-height: 1.6; }
+.mark.wide { flex-basis: 100%; }
+.mark b { color: var(--text); }
+.shape { display: inline-block; width: 9px; height: 9px; margin-right: 7px; background: hsl(var(--h, 0) var(--s-type, 62%) var(--l-fill)); }
+.shape.circle { border-radius: 50%; }
+.shape.square { border-radius: 1px; }
+.shape.diamond { width: 8px; height: 8px; transform: rotate(45deg); }
+.shape.red { --h: 352; } .shape.green { --h: 142; } .shape.violet { --h: 262; } .shape.amber { --h: 38; }
+.shape.gray { --s-type: 0%; }
+.mark-undo { display: inline; }
+.mark-undo button {
+  width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none;
+  font: 15px/1 var(--sans); color: var(--text-3); cursor: pointer;
+}
+.mark-undo button:hover { color: var(--danger); background: var(--danger-soft); }
+.marking[open] { flex: 1 1 320px; min-width: 0; }
+.marking > summary { width: max-content; }
+.marking[open] > summary { color: var(--text); background: var(--surface-3); }
+.marking-box {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 14px 24px;
+  margin-top: 8px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2);
+}
+.marking-box .field { margin-bottom: 10px; }
+.marking-box .field label { font-size: 13px; }
+.marking-box .hint { font-size: 12px; }
 /* Votes and reactions, under a post's body */
 .feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 18px 12px; min-width: 0; }
 .votes {
@@ -658,7 +692,8 @@ input[type="file"] { font: inherit; font-size: 13.5px; color: var(--text-2); }
   .post-head { padding: 10px 14px; }
   .body { padding: 12px 14px 2px; }
   .replyto { margin: 10px 14px 0; }
-  .post-tags, .attachments { padding: 4px 14px 10px; }
+  .post-tags, .marks, .attachments { padding: 4px 14px 10px; }
+  .step { margin: 10px 14px 0; }
   .feedback { padding: 0 14px 10px; }
   .reply-box, .cli-hint { margin-left: 0; }
   .compose { padding: 16px; }

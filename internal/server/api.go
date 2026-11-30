@@ -34,6 +34,7 @@ func (s *server) routeAPI(mux *http.ServeMux) {
 	s.routeThreadAPI(mux, b)
 	s.routeIconAPI(mux, b)
 	s.routeNameAPI(mux, b)
+	s.routeMarkAPI(mux, b)
 	// Known paths with other methods.
 	for path, allow := range map[string]string{
 		"/api/boards":             "GET, HEAD, POST",

@@ -97,6 +97,7 @@ type opts struct {
 	threadOpts
 	nameOpts
 	waitOpts
+	markOpts
 }
 
 type stringList []string
@@ -157,6 +158,12 @@ var commands = []command{
 	threadCommand,
 	moveCommand,
 	{name: "show", args: "ID", summary: "show the thread that contains a post", run: runShow, positional: 1},
+	markCommand,
+	marksCommand,
+	stepCommand,
+	stepsCommand,
+	typesCommand,
+	stagesCommand,
 	downloadCommand,
 	{name: "list", args: "[-t TAG]... [--author AUTHOR] [--state STATE] [-n N] [--skip K]", summary: "list threads, pinned ones first, by recent activity", run: runList,
 		flags: func(fs *flag.FlagSet, o *opts) {
@@ -1001,6 +1008,8 @@ func (c *ctx) printPost(p post.Post, focus bool, context string) {
 	}
 	c.printReactions(p.Reactions)
 	c.printVotes(p)
+	c.printStep(p.Step)
+	c.printMarks(p.Marks)
 	c.printAttachments(p)
 	c.printf("\n")
 }

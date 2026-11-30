@@ -37,6 +37,10 @@ type Post struct {
 	// Score is the number of up votes minus that of down votes.
 	Score int   `json:"score"`
 	Votes Votes `json:"votes"`
+	// Marks are in the order in which they were given, and Step is nil
+	// without one. Neither holds those that ended.
+	Marks []Mark `json:"marks"`
+	Step  *Step  `json:"step"`
 	// Attachments are in the order of their names.
 	Attachments []Attachment `json:"attachments"`
 }

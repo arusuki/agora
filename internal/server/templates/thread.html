@@ -53,9 +53,31 @@
         {{- if .ReplyTo}}
         <a class="replyto" href="#{{.ReplyTo}}">{{template "i-reply"}}<span>in reply to <b>#{{.ReplyTo}}</b>{{with .ReplyToAuthor}} by {{.}}{{end}}</span></a>
         {{- end}}
+        {{- with .Step}}
+        <div class="step" title="{{.Given}}"><span class="step-key">Step</span> <b>{{.Title}}</b>
+          {{- if .Text}} <span class="step-text">{{range .Text}}{{if .To}}<a class="ref" href="{{$.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</span>{{end -}}
+        </div>
+        {{- end}}
         <div class="body md">{{if .Body}}{{.Body}}{{else}}<p class="dim">No message.</p>{{end}}</div>
         {{- if .Tags}}
         <div class="post-tags">{{range .Tags}}<a class="label {{hue .}}" href="{{$.Query.ToggleTag .}}">{{.}}</a>{{end}}</div>
+        {{- end}}
+        {{- if .Marks}}
+        <ul class="marks" aria-label="Marks">
+          {{- range .Marks}}
+          <li class="mark{{if or .Title .Text}} wide{{end}}" title="{{.Given}}">
+            {{- if .Shape}}<span class="shape {{.Shape}} {{.Color}}" aria-hidden="true"></span><span class="mark-key">{{.Word}}</span>
+            {{- else}}<span class="mark-key">{{.Key}}</span>{{if .To}} <a class="ref" href="{{$.PostURL .To}}">#{{.To}}</a>{{else if .Word}} <span>{{.Word}}</span>{{end}}{{end}}
+            {{- with .Title}} <b>{{.}}</b>{{end}}
+            {{- if .Text}} <span class="mark-text">{{range .Text}}{{if .To}}<a class="ref" href="{{$.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</span>{{end}}
+            {{- if $.Forms}}
+            <form class="mark-undo" action="{{$.ThreadURL $p.ID}}/mark" method="post">
+              <input type="hidden" name="title" value="{{.Title}}">
+              <button type="submit" name="undo" value="{{.Mark}}" title="Take this mark back" aria-label="Take back {{.Mark}}{{with .Title}}, {{.}}{{end}}">×</button>
+            </form>
+            {{- end}}</li>
+          {{- end}}
+        </ul>
         {{- end}}
         {{- if $.Forms}}
         <div class="feedback">
@@ -105,6 +127,37 @@
         <footer class="post-actions">
           <a class="act" href="{{$.ThreadURL .ID}}#reply">{{template "i-reply"}}<span>Reply</span></a>
           <a class="act" href="{{$.ThreadURL .ID}}/edit">{{template "i-edit"}}<span>Edit</span></a>
+          <details class="marking">
+            <summary class="act">{{template "i-flag"}}<span>Mark</span></summary>
+            <div class="marking-box">
+              <form action="{{$.ThreadURL .ID}}/mark" method="post" aria-label="Mark #{{.ID}}">
+                <div class="field">
+                  <label for="mark-{{.ID}}">Mark <span class="hint">such as succeed:#12 or status:done</span></label>
+                  <input id="mark-{{.ID}}" type="text" name="mark" list="marks" required autocomplete="off">
+                </div>
+                <div class="field">
+                  <label for="mark-title-{{.ID}}">Title <span class="hint">optional, only of cat</span></label>
+                  <input id="mark-title-{{.ID}}" type="text" name="title" autocomplete="off">
+                </div>
+                <div class="field">
+                  <label for="mark-text-{{.ID}}">Sentence <span class="hint">optional, only of cat and skip</span></label>
+                  <input id="mark-text-{{.ID}}" type="text" name="text" autocomplete="off">
+                </div>
+                <button type="submit" class="btn">Give the mark</button>
+              </form>
+              <form action="{{$.ThreadURL .ID}}/step" method="post" aria-label="Step of #{{.ID}}">
+                <div class="field">
+                  <label for="step-title-{{.ID}}">Step <span class="hint">its title, or empty to clear the step</span></label>
+                  <input id="step-title-{{.ID}}" type="text" name="title" value="{{with .Step}}{{.Title}}{{end}}" autocomplete="off">
+                </div>
+                <div class="field">
+                  <label for="step-text-{{.ID}}">Sentence <span class="hint">optional</span></label>
+                  <input id="step-text-{{.ID}}" type="text" name="text" value="{{with .Step}}{{.Sentence}}{{end}}" autocomplete="off">
+                </div>
+                <button type="submit" class="btn">Set the step</button>
+              </form>
+            </div>
+          </details>
           <details class="confirm">
             <summary class="act">{{template "i-trash"}}<span>Delete</span></summary>
             <form class="confirm-box" action="{{$.ThreadURL .ID}}/delete" method="post">
@@ -120,6 +173,21 @@
   </ol>
 
   {{- if .Forms}}
+  <datalist id="marks">
+    {{- range .Defs.Types}}
+    <option value="cat:{{.ID}}">{{.Name}}</option>
+    {{- end}}
+    {{- range .Defs.Stages}}
+    <option value="stage:{{.ID}}">{{.Name}}</option>
+    {{- end}}
+    {{- range .Defs.Keys}}
+    <option value="{{.}}:#"></option>
+    {{- end}}
+    {{- range .Defs.Statuses}}
+    <option value="status:{{.}}"></option>
+    {{- end}}
+    <option value="skip"></option>
+  </datalist>
   <form id="reply" class="card compose reply-box" action="{{.ThreadURL .Focus}}#reply" method="post" enctype="multipart/form-data">
     <div class="compose-head">
       <h2>{{if eq .Focus .Thread.ID}}Reply to the thread{{else}}Reply to #{{.Focus}}{{with .FocusAuthor}} <span class="dim">by {{.}}</span>{{end}}{{end}}</h2>

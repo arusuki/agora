@@ -640,8 +640,9 @@ func (s *Store) Delete(ctx context.Context, who post.Identity, board string, id 
 			}
 		}
 		// The foreign keys remove the thread's replies, the posts' tags,
-		// references, versions, mentions, reactions, and seen marks, and the
-		// references to them, and clear the replies' reply_to.
+		// references, versions, mentions, reactions, votes, marks, steps, and
+		// seen marks, and the references and marks that point to them, and
+		// clear the replies' reply_to.
 		_, err = tx.ExecContext(ctx, "DELETE FROM posts WHERE pk = ?", r.pk)
 		return err
 	})

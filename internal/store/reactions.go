@@ -83,7 +83,7 @@ func reactionsOf(ctx context.Context, q querier, pk int64) ([]post.Reaction, err
 }
 
 // readerFields fills what a post shows of its versions, mentions,
-// reactions, and votes.
+// reactions, votes, marks, and step.
 func readerFields(ctx context.Context, q querier, r *row) error {
 	if err := q.QueryRowContext(ctx, "SELECT count(*) + 1 FROM versions WHERE post = ?", r.pk).Scan(&r.Versions); err != nil {
 		return err
@@ -95,6 +95,8 @@ func readerFields(ctx context.Context, q querier, r *row) error {
 	if r.Reactions, err = reactionsOf(ctx, q, r.pk); err != nil {
 		return err
 	}
-	r.Score, r.Votes, err = votesOf(ctx, q, r.pk)
-	return err
+	if r.Score, r.Votes, err = votesOf(ctx, q, r.pk); err != nil {
+		return err
+	}
+	return markFields(ctx, q, r)
 }

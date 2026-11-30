@@ -40,6 +40,7 @@ type Store interface {
 	ThreadStore
 	IconStore
 	NameStore
+	MarkStore
 }
 
 // Options configure a server.

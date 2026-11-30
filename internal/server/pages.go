@@ -72,6 +72,7 @@ func (p *pages) route(mux *http.ServeMux) {
 		mux.HandleFunc("/b/{board}/t/{id}/delete", p.handle(handlers{http.MethodPost: p.inBoard(p.remove)}))
 		p.routeThreadForms(mux)
 		p.routeReactionForms(mux)
+		p.routeMarkForms(mux)
 	}
 	p.routeAttachments(mux)
 	p.routeIcons(mux)
