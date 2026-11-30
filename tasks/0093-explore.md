@@ -60,8 +60,8 @@ Decided here, where 0092 is silent:
 Changed tests: none.
 
 The benchmark, `go test ./internal/explore -run '^$' -bench Map`, on 1000
-posts with 1000 marks and 117 steps: 1.1 ms. The limit is 100 ms. A board of
-1000 posts and 1002 marks, with 93 titled steps, answers
+posts with 1000 marks and 115 steps: 1.1 ms. The limit is 100 ms. A board of
+1000 posts and 1002 marks, with 117 steps, 93 titled, answers
 `/b/BOARD/explore` in 63 ms, with forms 3.2 MB, and
 `/api/boards/BOARD/explore` in 7 ms.
 
@@ -78,8 +78,8 @@ scratch server, since no copy of the real board was handed over yet:
   on pages that only read, with a step open, with `at`, with `type`, and
   with `q`; and without scripts, as no page has any: nothing is wider than
   its window, also where steps hang six deep.
-- Breaking one rule at a time in a copy, 197 ways in all: the tests fail
-  for 193. The four others change nothing that can be seen: a count that is
+- Breaking one rule at a time in a copy, 199 ways in all: the tests fail
+  for 195. The four others change nothing that can be seen: a count that is
   only compared with 0, conditions that others imply, and reading the
   board's own document, whose posts it has.
 - The new tests, copied onto 98c20ee, fail there in all five packages: they
