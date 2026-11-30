@@ -421,6 +421,82 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1
 .marking-box .field { margin-bottom: 10px; }
 .marking-box .field label { font-size: 13px; }
 .marking-box .hint { font-size: 12px; }
+/* The map, in lists */
+.map-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 16px; margin: 0 0 20px; }
+.map-filter > label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); }
+.map-filter > label input { width: 100%; padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface); color: inherit; font: inherit; }
+.map-q { flex: 1 1 220px; max-width: 420px; }
+.map-at { flex: 0 1 100px; }
+.map-filter fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0; padding: 0 0 8px; border: 0; min-width: 0; }
+.map-type { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--text-2); cursor: pointer; }
+.map-type .shape, .map-count .shape { margin-right: 0; }
+.map-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 0 0 16px; align-items: start; }
+.map-box { padding: 14px 18px; }
+.map-box + .map-box, .map-box + .map-top, .map-box + .map-line, .map-line + .map-box { margin-top: 16px; }
+.map-top > .map-box { margin: 0; }
+.map-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.map-side .map-box { margin: 0; }
+@media (min-width: 900px) { .map-top:has(> .map-box) { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); } }
+.map-box > h2, .map-box > summary { margin: 0 0 8px; font-size: 14px; font-weight: 650; color: var(--text-2); }
+.map-box > summary { cursor: pointer; margin: 0; }
+.map-box[open] > summary { margin-bottom: 8px; }
+.map-box p { margin: 0; }
+.map-now { font-size: 17px; font-weight: 650; color: var(--text); }
+.map-list { list-style: none; margin: 0; padding: 0; }
+.map-list > li { padding: 4px 0; overflow-wrap: anywhere; line-height: 1.5; }
+.map-list > li > a:first-of-type { font-weight: 600; }
+.finding > a:first-of-type { color: var(--text); }
+.finding .map-text { color: var(--text-2); }
+.map-of { margin-left: 6px; font-size: 13px; color: var(--text-3); white-space: normal; }
+.map-undo { display: inline; margin-left: 8px; }
+.map-undo .btn { padding: 2px 10px; font-size: 13px; }
+.map-line { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.map-stage { padding: 14px 20px 18px; min-width: 0; }
+.map-stage > details > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; cursor: pointer; list-style: none; }
+.map-stage > details > summary::-webkit-details-marker { display: none; }
+.map-stage > details > summary::before { content: "▸"; color: var(--text-3); font-size: 12px; }
+.map-stage > details[open] > summary::before { content: "▾"; }
+.map-stage-name { font-size: 18px; font-weight: 700; letter-spacing: -.01em; }
+.map-stage-n { font-size: 13px; color: var(--text-3); margin-right: auto; }
+.map-count { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
+.map-text { margin: 4px 0 0; color: var(--text-2); overflow-wrap: anywhere; }
+.map-stage > details > .map-text { font-size: 15.5px; margin: 6px 0 4px; max-width: 78ch; color: var(--text); }
+.map-off { margin: 16px 0 0; font-size: 13px; font-weight: 600; color: var(--text-3); }
+.map-way, .map-aside, .map-below { list-style: none; margin: 0; padding: 0; }
+.map-way, .map-aside { margin-top: 8px; }
+.mstep { position: relative; min-width: 0; padding: 8px 0 4px 22px; }
+.mstep::before { content: ""; position: absolute; left: 5px; top: 17px; bottom: -9px; width: 2px; background: var(--border-strong); }
+.mstep:last-child::before { bottom: 12px; }
+.mstep::after { content: ""; position: absolute; left: 1px; top: 15px; width: 10px; height: 10px; box-sizing: border-box; border: 2px solid var(--border-strong); border-radius: 50%; background: var(--surface); }
+.map-way > .mstep::before { background: var(--accent-line); }
+.map-way > .mstep::after { border-color: var(--accent); background: var(--accent); }
+.map-below > .mstep::after { border-color: var(--border-strong); background: var(--surface); }
+.mstep-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; border-radius: 6px; }
+.mstep:target > .mstep-head { background: var(--highlight); box-shadow: 0 0 0 4px var(--highlight); }
+.mstep-title { font-weight: 650; color: var(--text); }
+.map-below .mstep-title { font-weight: 600; }
+.mstep-type { font-size: 13px; color: var(--text-2); }
+.mstep-type .shape { margin-right: 5px; }
+.mstep-now { padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 650; color: var(--on-accent); background: var(--accent); }
+.mstep-words { margin: 2px 0 0; font-size: 13px; color: var(--text-3); overflow-wrap: anywhere; }
+.mstep > .map-list { margin-top: 2px; }
+.mstep > .map-list > li { padding: 2px 0; font-size: 14px; }
+.mstep-more { margin-top: 2px; }
+.mstep-more > summary { width: max-content; font-size: 13px; color: var(--text-3); cursor: pointer; }
+.mstep-more[open] { padding-bottom: 8px; }
+.mstep-more[open] > summary { color: var(--text-2); }
+.mstep-more h4 { margin: 10px 0 2px; font-size: 13px; font-weight: 600; color: var(--text-3); }
+.mstep-more .map-list > li { padding: 1px 0; font-size: 14px; }
+.mstep-posts { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 8px; }
+.mstep-posts > li { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); min-width: 0; overflow-wrap: anywhere; }
+.mpost { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; font-size: 14px; }
+.mpost-by { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 13px; color: var(--text-3); }
+.mpost-by > svg, .mpost-by > img { width: 16px; height: 16px; border-radius: 4px; }
+.mstep-posts .marks { padding: 4px 0 2px; }
+.mstep-posts .marking { margin-top: 4px; }
+.marking-box label.field { font-size: 13px; font-weight: 600; }
+/* Chains go on without end: from some depth on, they stop moving right. */
+.map-below .map-below .map-below .map-below .map-below .map-below { margin-left: -22px; }
 /* Votes and reactions, under a post's body */
 .feedback { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 0 18px 12px; min-width: 0; }
 .votes {

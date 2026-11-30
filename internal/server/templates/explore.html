@@ -1,0 +1,278 @@
+{{define "content"}}
+<div class="page-head">
+  <div>
+    <h1>Map</h1>
+    <p class="sub">The exploration of {{.Board.Title}}, worked out from its posts and their marks</p>
+  </div>
+</div>
+{{- if .Back}}
+{{- with .Back}}
+<p class="notice">The map as it was when <a href="{{$.InThread .Thread .ID}}">#{{.ID}} {{.Heading}}</a> was written. <a href="{{$.At "explore"}}{{if $.Lists}}?view=lists{{end}}">Back to now</a></p>
+{{- end}}
+{{- end}}
+{{- if .Empty}}
+<div class="card empty">
+  <h2>No map yet</h2>
+  {{- if .Back}}
+  <p>No step had begun by then.</p>
+  {{- else}}
+  <p>A map begins with a step: a title of its own that a post gets for the exploration{{if .Forms}}, with the form under Mark in its thread or with{{else}}, such as with{{end}} this command. Marks such as <code>succeed:#12</code> say what goes on from what.</p>
+  <pre>agora step ID --title TITLE --board {{.Board.ID}}</pre>
+  {{- end}}
+</div>
+{{- else}}
+<form class="map-filter" action="{{.At "explore"}}" method="get" role="search" aria-label="The map">
+  <label class="map-q">Find <input type="search" name="q" value="{{.Q}}" autocomplete="off"></label>
+  <label class="map-at">At post <input type="text" name="at" value="{{with .Back}}{{.ID}}{{end}}" inputmode="numeric" pattern="#?[0-9]+" placeholder="now" autocomplete="off"></label>
+  {{- if .Choices}}
+  <fieldset>
+    <legend class="sr">Only the findings of these types</legend>
+    {{- range .Choices}}
+    <label class="map-type"><input type="checkbox" name="type" value="{{.ID}}"{{if .On}} checked{{end}}><span class="shape {{.Shape}} {{.Color}}" aria-hidden="true"></span>{{.Name}}</label>
+    {{- end}}
+  </fieldset>
+  {{- end}}
+  {{- if .Lists}}<input type="hidden" name="view" value="lists">{{end}}
+  <button type="submit" class="btn">Show</button>
+</form>
+{{- if .Found}}
+<section class="card map-box" aria-labelledby="map-found">
+  <h2 id="map-found">Found</h2>
+  {{- if or .FoundSteps .FoundThings}}
+  <ul class="map-list">
+    {{- range .FoundSteps}}
+    <li>Step <a href="#{{.ID}}">{{.Title}}</a></li>
+    {{- end}}
+    {{- range .FoundThings}}
+    {{template "map-finding" .}}
+    {{- end}}
+  </ul>
+  {{- else}}
+  <p class="dim">No step and no finding has {{.Q}}.</p>
+  {{- end}}
+</section>
+{{- end}}
+<div class="map-top">
+  {{- if .First}}
+  <section class="card map-box" aria-labelledby="map-first">
+    <h2 id="map-first">Read before you start</h2>
+    <ul class="map-list">
+      {{- range .First}}
+      {{template "map-finding" .}}
+      {{- end}}
+    </ul>
+  </section>
+  {{- end}}
+  <div class="map-side">
+  <section class="card map-box" aria-labelledby="map-now">
+    <h2 id="map-now">Now</h2>
+    {{- with .Now}}
+    <p><a class="map-now" href="#{{.ID}}">{{.Title}}</a></p>
+    {{- else}}
+    <p class="dim">Nothing is being worked on.</p>
+    {{- end}}
+  </section>
+  {{- if .Waiting}}
+  <section class="card map-box" aria-labelledby="map-waiting">
+    <h2 id="map-waiting">Waiting</h2>
+    <ul class="map-list">
+      {{- range .Waiting}}
+      {{template "map-finding" .}}
+      {{- end}}
+    </ul>
+  </section>
+  {{- end}}
+  </div>
+</div>
+<ol class="map-line" aria-label="Main line">
+  {{- range .Stages}}
+  <li class="card map-stage">
+    <details open>
+      <summary>
+        <span class="map-stage-name">{{.Name}}</span>
+        <span class="map-stage-n">{{.Plural}}</span>
+        {{- range .Counts}}<span class="map-count" title="{{.Name}}"><span class="shape {{.Shape}} {{.Color}}" aria-hidden="true"></span>{{.N}}<span class="sr"> {{.Name}}</span></span>{{end}}
+      </summary>
+      {{- if .Pending}}
+      <p class="map-text dim">What came of it isn't known yet.</p>
+      {{- else if .Text}}
+      <p class="map-text">{{range .Text}}{{if .To}}<a class="ref" href="{{$.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p>
+      {{- end}}
+      <ol class="map-way">
+        {{- range .Way}}
+        {{template "map-step" .}}
+        {{- end}}
+      </ol>
+      {{- if .Beginnings}}
+      <h3 class="map-off">Off the main line</h3>
+      <ol class="map-aside">
+        {{- range .Beginnings}}
+        {{template "map-step" .}}
+        {{- end}}
+      </ol>
+      {{- end}}
+    </details>
+  </li>
+  {{- end}}
+</ol>
+{{- if .Unplaced}}
+<details class="card map-box">
+  <summary>Not placed <span class="count">{{len .Unplaced}}</span></summary>
+  <ul class="map-list">
+    {{- range .Unplaced}}
+    <li><a href="{{$.InThread .Thread .ID}}">#{{.ID}}</a> {{.Heading}}</li>
+    {{- end}}
+  </ul>
+</details>
+{{- end}}
+{{- if .Skipped}}
+<details class="card map-box">
+  <summary>Left out <span class="count">{{len .Skipped}}</span></summary>
+  <ul class="map-list">
+    {{- range .Skipped}}
+    <li><a href="{{$.InThread .Thread .ID}}">#{{.ID}}</a> {{.Heading}}{{if .Text}} <span class="dim">{{range .Text}}{{if .To}}<a class="ref" href="{{$.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</span>{{end}}</li>
+    {{- end}}
+  </ul>
+</details>
+{{- end}}
+{{- if .Idle}}
+<details class="card map-box">
+  <summary>Marks without effect <span class="count">{{len .Idle}}</span></summary>
+  <ul class="map-list">
+    {{- range .Idle}}
+    <li title="{{.Given}}"><a href="{{$.InThread .Thread .Post}}">#{{.Post}}</a> <code>{{.Mark}}</code>
+      {{- with .Title}} <b>{{.}}</b>{{end}}
+      {{- if $.Change}}
+      <form class="mark-undo" action="{{$.At "explore/mark"}}" method="post">
+        <input type="hidden" name="post" value="{{.Post}}">
+        <input type="hidden" name="title" value="{{.Title}}">
+        {{- if $.Lists}}<input type="hidden" name="view" value="lists">{{end}}
+        <button type="submit" name="undo" value="{{.Mark}}" title="Take this mark back" aria-label="Take back {{.Mark}} of #{{.Post}}">×</button>
+      </form>
+      {{- end}}</li>
+    {{- end}}
+  </ul>
+</details>
+{{- end}}
+{{- if .Made}}
+<details class="card map-box">
+  <summary>Changes that can be taken back <span class="count">{{len .Made}}</span></summary>
+  <ul class="map-list">
+    {{- range .Made}}
+    <li>Change {{.ID}}: {{.Counts}}, {{.Given}}
+      <form class="map-undo" action="{{$.At "explore/undo"}}" method="post">
+        {{- if $.Lists}}<input type="hidden" name="view" value="lists">{{end}}
+        <button type="submit" class="btn" name="change" value="{{.ID}}">Take it back</button>
+      </form></li>
+    {{- end}}
+  </ul>
+</details>
+{{- end}}
+{{- if .Change}}
+{{template "mark-options" .Defs}}
+{{- end}}
+{{- end}}
+{{end}}
+
+{{define "map-finding"}}{{$page := .Page}}<li class="finding" title="{{.Given}}"><span class="shape {{.Shape}} {{.Color}}" aria-hidden="true"></span><span class="sr">{{.Name}}: </span><a href="{{$page.InThread .Thread .Post}}">{{.Title}}</a>
+  {{- if .Text}} <span class="map-text">{{range .Text}}{{if .To}}<a class="ref" href="{{$page.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</span>{{end}}
+  {{- with .Step}} <a class="map-of" href="#{{.ID}}">in {{.Title}}</a>{{end}}</li>{{end}}
+
+{{define "map-step"}}{{$page := .Page}}{{$step := .}}<li class="mstep" id="{{.ID}}">
+  <div class="mstep-head">
+  <a class="mstep-title" href="{{$page.InThread .Thread .ID}}">{{.Title}}</a>
+  {{- range .Types}}<span class="mstep-type"><span class="shape {{.Shape}} {{.Color}}" aria-hidden="true"></span>{{.Name}}</span>{{end}}
+  {{- if .IsNow}}<span class="mstep-now">now</span>{{end}}
+  </div>
+  {{- if .Pending}}
+  <p class="map-text dim">What came of it isn't known yet.</p>
+  {{- else if .Text}}
+  <p class="map-text">{{range .Text}}{{if .To}}<a class="ref" href="{{$page.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p>
+  {{- end}}
+  {{- if .Words}}
+  <p class="mstep-words">
+  {{- range $i, $w := .Words}}{{if $i}} · {{end}}{{$w.Phrase}}
+  {{- range $j, $s := $w.Steps}}{{if $j}},{{end}} <a href="#{{$s.ID}}">{{$s.Title}}</a>{{end}}
+  {{- if $w.Post}} at <a href="{{$page.PostURL $w.Post}}">#{{$w.Post}}</a>{{end}}
+  {{- end}}</p>
+  {{- end}}
+  {{- if .Findings}}
+  <ul class="map-list">
+  {{- range .Findings}}
+  {{template "map-finding" .}}
+  {{- end}}
+  </ul>
+  {{- end}}
+  <details class="mstep-more">
+  <summary>{{plural (len .Posts) "post" "posts"}}</summary>
+  {{- if .Origins}}
+  <h4>Goes on from</h4>
+  <ul class="map-list">{{range .Origins}}<li><a href="#{{.ID}}">{{.Title}}</a> at <a href="{{$page.PostURL .Post}}">#{{.Post}}</a></li>{{end}}</ul>
+  {{- end}}
+  {{- if .Leads}}
+  <h4>Leads to</h4>
+  <ul class="map-list">{{range .Leads}}<li><a href="#{{.ID}}">{{.Title}}</a> from <a href="{{$page.PostURL .Post}}">#{{.Post}}</a></li>{{end}}</ul>
+  {{- end}}
+  {{- if .Relations}}
+  <h4>Relations</h4>
+  <ul class="map-list">{{range .Relations}}<li>{{if .Back}}<a href="#{{.Step.ID}}">{{.Step.Title}}</a> {{.Key}} <a href="{{$page.PostURL .To}}">#{{.To}}</a>{{else}}<a href="{{$page.PostURL .Post}}">#{{.Post}}</a> {{.Key}} <a href="{{$page.PostURL .To}}">#{{.To}}</a> of <a href="#{{.Step.ID}}">{{.Step.Title}}</a>{{end}}</li>{{end}}</ul>
+  {{- end}}
+  <h4>Posts</h4>
+  <ul class="mstep-posts">
+  {{- range .Posts}}{{$post := .}}
+  <li>
+  <div class="mpost"><a href="{{$page.InThread .Thread .ID}}">#{{.ID}} {{.Heading}}</a>
+  <span class="mpost-by">{{$page.Icon .Who.Harness}}{{template "who" .Who}} <time datetime="{{.Created.ISO}}" title="{{.Created.Abs}}">{{.Created.Rel}}</time></span></div>
+  {{- if .Marks}}
+  <ul class="marks" aria-label="Marks of #{{.ID}}">
+  {{- range .Marks}}
+  <li class="mark{{if or .Title .Text}} wide{{end}}" title="{{.Given}}">
+  {{- if .Shape}}<span class="shape {{.Shape}} {{.Color}}" aria-hidden="true"></span><span class="mark-key">{{.Word}}</span>
+  {{- else}}<span class="mark-key">{{.Key}}</span>{{if .To}} <a class="ref" href="{{$page.PostURL .To}}">#{{.To}}</a>{{else if .Word}} <span>{{.Word}}</span>{{end}}{{end}}
+  {{- with .Title}} <b>{{.}}</b>{{end}}
+  {{- if .Text}} <span class="mark-text">{{range .Text}}{{if .To}}<a class="ref" href="{{$page.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</span>{{end}}
+  {{- if $page.Change}}
+  <form class="mark-undo" action="{{$page.At "explore/mark"}}" method="post">
+  <input type="hidden" name="post" value="{{$post.ID}}">
+  <input type="hidden" name="title" value="{{.Title}}">
+  {{- if $page.Lists}}<input type="hidden" name="view" value="lists">{{end}}
+  <button type="submit" name="undo" value="{{.Mark}}" title="Take this mark back" aria-label="Take back {{.Mark}}{{with .Title}}, {{.}}{{end}} of #{{$post.ID}}">×</button>
+  </form>
+  {{- end}}</li>
+  {{- end}}
+  </ul>
+  {{- end}}
+  {{- if $page.Change}}
+  <details class="marking">
+  <summary class="act">{{template "i-flag"}}<span>Mark</span></summary>
+  <div class="marking-box">
+  <form action="{{$page.At "explore/mark"}}" method="post" aria-label="Mark #{{.ID}}">
+  <input type="hidden" name="post" value="{{.ID}}">
+  {{- if $page.Lists}}<input type="hidden" name="view" value="lists">{{end}}
+  <label class="field">Mark <input type="text" name="mark" list="marks" required autocomplete="off"></label>
+  <label class="field">Title <span class="hint">optional, only of cat</span> <input type="text" name="title" autocomplete="off"></label>
+  <label class="field">Sentence <span class="hint">optional, only of cat and skip</span> <input type="text" name="text" autocomplete="off"></label>
+  <button type="submit" class="btn">Give the mark</button>
+  </form>
+  <form action="{{$page.At "explore/step"}}" method="post" aria-label="Step of #{{.ID}}">
+  <input type="hidden" name="post" value="{{.ID}}">
+  {{- if $page.Lists}}<input type="hidden" name="view" value="lists">{{end}}
+  <label class="field">Step <span class="hint">its title, or empty to clear the step</span> <input type="text" name="title" value="{{with .Step}}{{.Title}}{{end}}" autocomplete="off"></label>
+  <label class="field">Sentence <span class="hint">optional</span> <input type="text" name="text" value="{{with .Step}}{{.Sentence}}{{end}}" autocomplete="off"></label>
+  <button type="submit" class="btn">Set the step</button>
+  </form>
+  </div>
+  </details>
+  {{- end}}
+  </li>
+  {{- end}}
+  </ul>
+  </details>
+  {{- if .Below}}
+  <ol class="map-below">
+  {{- range .Below}}
+  {{template "map-step" .}}
+  {{- end}}
+  </ol>
+  {{- end}}
+</li>{{end}}

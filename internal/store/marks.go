@@ -181,6 +181,20 @@ func (c *changer) takeBack(ctx context.Context, pk, id int64, args []post.MarkAr
 // selects, by post, those of a post in their order, and, with all, also
 // those that ended.
 func marks(ctx context.Context, q querier, board, where string, all bool, args ...any) ([]post.Mark, error) {
+	out, err := bareMarks(ctx, q, where, all, args...)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].Refs, err = refsIn(ctx, q, board, out[i].Post, out[i].Text); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// bareMarks is marks without their Refs.
+func bareMarks(ctx context.Context, q querier, where string, all bool, args ...any) ([]post.Mark, error) {
 	rs, err := q.QueryContext(ctx, `SELECT p.n, x.key, coalesce(t.n, 0), x.word, x.title, x.text, `+changeColumns+`
 		FROM marks x JOIN posts p ON p.pk = x.post LEFT JOIN posts t ON t.pk = x.target`+changeJoins+`
 		WHERE `+where+onlyCurrent(all)+` ORDER BY p.n, x.id`, args...)
@@ -204,15 +218,7 @@ func marks(ctx context.Context, q querier, board, where string, all bool, args .
 		m.Given, m.Ended = c.changes()
 		out = append(out, m)
 	}
-	if err := rs.Close(); err != nil {
-		return nil, err
-	}
-	for i := range out {
-		if out[i].Refs, err = refsIn(ctx, q, board, out[i].Post, out[i].Text); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
+	return out, rs.Close()
 }
 
 // Marks returns the marks of the board's posts, or of post id, unless it is

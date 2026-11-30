@@ -11,6 +11,20 @@ import (
 // selects, by post, those of a post in the order in which they were set,
 // with their keys, and, with all, also those that ended.
 func steps(ctx context.Context, q querier, board, where string, all bool, args ...any) ([]post.Step, []int64, error) {
+	out, keys, err := bareSteps(ctx, q, where, all, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := range out {
+		if out[i].Refs, err = refsIn(ctx, q, board, out[i].Post, out[i].Text); err != nil {
+			return nil, nil, err
+		}
+	}
+	return out, keys, nil
+}
+
+// bareSteps is steps without their Refs.
+func bareSteps(ctx context.Context, q querier, where string, all bool, args ...any) ([]post.Step, []int64, error) {
 	rs, err := q.QueryContext(ctx, `SELECT x.id, p.n, x.title, x.text, `+changeColumns+`
 		FROM steps x JOIN posts p ON p.pk = x.post`+changeJoins+`
 		WHERE `+where+onlyCurrent(all)+` ORDER BY p.n, x.id`, args...)
@@ -29,15 +43,7 @@ func steps(ctx context.Context, q querier, board, where string, all bool, args .
 		st.Given, st.Ended = c.changes()
 		out, keys = append(out, st), append(keys, key)
 	}
-	if err := rs.Close(); err != nil {
-		return nil, nil, err
-	}
-	for i := range out {
-		if out[i].Refs, err = refsIn(ctx, q, board, out[i].Post, out[i].Text); err != nil {
-			return nil, nil, err
-		}
-	}
-	return out, keys, nil
+	return out, keys, rs.Close()
 }
 
 // step returns the step of the post whose key is pk, or nil.

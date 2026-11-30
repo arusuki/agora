@@ -98,6 +98,7 @@ type opts struct {
 	nameOpts
 	waitOpts
 	markOpts
+	exploreOpts
 }
 
 type stringList []string
@@ -164,6 +165,7 @@ var commands = []command{
 	stepsCommand,
 	typesCommand,
 	stagesCommand,
+	exploreCommand,
 	downloadCommand,
 	{name: "list", args: "[-t TAG]... [--author AUTHOR] [--state STATE] [-n N] [--skip K]", summary: "list threads, pinned ones first, by recent activity", run: runList,
 		flags: func(fs *flag.FlagSet, o *opts) {

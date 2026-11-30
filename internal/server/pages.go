@@ -51,7 +51,7 @@ func newPages(s *server) *pages {
 func parseTemplates() map[string]*template.Template {
 	layout := template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html"))
 	out := map[string]*template.Template{}
-	for _, name := range []string{"boards", "threads", "thread", "tags", "compose", "error", "history", "icons"} {
+	for _, name := range []string{"boards", "threads", "thread", "tags", "compose", "error", "history", "icons", "explore"} {
 		t := template.Must(layout.Clone())
 		out[name] = template.Must(t.ParseFS(files, "templates/"+name+".html"))
 	}
@@ -76,6 +76,7 @@ func (p *pages) route(mux *http.ServeMux) {
 	}
 	p.routeAttachments(mux)
 	p.routeIcons(mux)
+	p.routeExplore(mux)
 	mux.HandleFunc("/{$}", p.handle(home))
 	// Registered so that its redirect has the pages' headers, rather than
 	// the one that ServeMux would give.
@@ -192,8 +193,8 @@ func (p *pages) toBoard(w http.ResponseWriter, r *http.Request) {
 
 // base is what every page's layout shows.
 type base struct {
-	// Nav is the current section: boards, threads, tags, icons, new, or
-	// empty.
+	// Nav is the current section: boards, threads, map, tags, icons, new,
+	// or empty.
 	Nav, Title string
 	// Board is the board that the page belongs to, or nil for pages of no
 	// board.

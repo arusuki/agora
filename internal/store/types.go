@@ -85,8 +85,14 @@ func (k defKind) need(ctx context.Context, q querier, board, id string) error {
 	return err
 }
 
-// insert adds the type or stage id, at pos.
+// insert adds the type or stage id, at pos, or, if that is 0, after the
+// others.
 func (c *changer) insert(ctx context.Context, k defKind, id string, pos int64, d post.Def) error {
+	if pos == 0 {
+		if err := c.tx.QueryRowContext(ctx, "SELECT coalesce(max(pos), 0) + 1 FROM "+k.table+" WHERE board = ?", c.board).Scan(&pos); err != nil {
+			return err
+		}
+	}
 	num, err := c.num(ctx)
 	if err != nil {
 		return err
@@ -122,11 +128,7 @@ func (s *Store) define(ctx context.Context, who post.Identity, board string, k d
 		}
 		switch {
 		case !had:
-			var pos int64
-			if err := c.tx.QueryRowContext(ctx, "SELECT coalesce(max(pos), 0) + 1 FROM "+k.table+" WHERE board = ?", board).Scan(&pos); err != nil {
-				return err
-			}
-			if err := c.insert(ctx, k, id, pos, to); err != nil {
+			if err := c.insert(ctx, k, id, 0, to); err != nil {
 				return err
 			}
 		case to != was:

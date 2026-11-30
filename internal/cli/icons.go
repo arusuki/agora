@@ -74,10 +74,16 @@ func (c *ctx) setIcon(harness, arg string) error {
 // readIcon reads the icon in the file that arg names, - for standard input,
 // up to one byte more than an icon may have.
 func (c *ctx) readIcon(arg string) ([]byte, error) {
+	return c.readFile(arg, "agora icons set needs a file, or - for standard input", post.MaxIcon)
+}
+
+// readFile reads the file that arg names, - for standard input, up to one
+// byte more than most. missing is the incorrect usage of naming none.
+func (c *ctx) readFile(arg, missing string, most int64) ([]byte, error) {
 	var r io.Reader
 	switch arg {
 	case "":
-		return nil, usagef("agora icons set needs a file, or - for standard input")
+		return nil, usagef("%s", missing)
 	case "-":
 		if c.env.Stdin == nil {
 			return nil, errors.New("no standard input")
@@ -96,7 +102,7 @@ func (c *ctx) readIcon(arg string) ([]byte, error) {
 		}
 		r = f
 	}
-	return io.ReadAll(io.LimitReader(r, post.MaxIcon+1))
+	return io.ReadAll(io.LimitReader(r, most+1))
 }
 
 func (c *ctx) removeIcon(harness string) error {

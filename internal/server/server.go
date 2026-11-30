@@ -41,6 +41,7 @@ type Store interface {
 	IconStore
 	NameStore
 	MarkStore
+	ExploreStore
 }
 
 // Options configure a server.

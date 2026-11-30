@@ -21,10 +21,8 @@ func (p *pages) mark(w http.ResponseWriter, r *http.Request, b *post.Board, f fo
 	if !ok {
 		return
 	}
-	_, give := r.PostForm["mark"]
-	_, undo := r.PostForm["undo"]
-	if give == undo {
-		p.failIn(w, r, b, http.StatusBadRequest, "A mark is given with the field mark, or taken back with the field undo: send one of them.", f)
+	undo, ok := p.markOrUndo(w, r, b, f)
+	if !ok {
 		return
 	}
 	marked, err := p.s.Store.Mark(r.Context(), p.s.Person, b.ID, id, markForm(r, undo))
@@ -57,24 +55,39 @@ func markForm(r *http.Request, undo bool) post.MarkRequest {
 	return req
 }
 
+// markOrUndo reports whether a form that marks takes a mark back, answering
+// the request unless it has one of the fields mark and undo alone.
+func (p *pages) markOrUndo(w http.ResponseWriter, r *http.Request, b *post.Board, f form) (undo, ok bool) {
+	_, give := r.PostForm["mark"]
+	_, undo = r.PostForm["undo"]
+	if give == undo {
+		p.failIn(w, r, b, http.StatusBadRequest, "A mark is given with the field mark, or taken back with the field undo: send one of them.", f)
+	}
+	return undo, give != undo
+}
+
+// setStep sets a post's step as a form says, or clears it if the form's
+// title is empty.
+func (p *pages) setStep(r *http.Request, board string, id int64) (post.Stepped, error) {
+	title, text := r.PostForm.Get("title"), r.PostForm.Get("text")
+	switch {
+	case strings.TrimSpace(title) != "":
+		return p.s.Store.SetStep(r.Context(), p.s.Person, board, id, post.StepChange{Title: &title, Text: &text})
+	case strings.TrimSpace(text) != "":
+		return post.Stepped{}, post.Errorf(post.Invalid, "a step needs a title: without one, its sentence must be empty, too, which clears it")
+	default:
+		return p.s.Store.ClearStep(r.Context(), p.s.Person, board, id)
+	}
+}
+
 // step sets the post's step, or clears it if the form's title is empty.
 func (p *pages) step(w http.ResponseWriter, r *http.Request, b *post.Board, f form) {
-	title, text := r.PostForm.Get("title"), r.PostForm.Get("text")
-	f.Body = text
+	f.Body = r.PostForm.Get("text")
 	id, ok := p.pathID(w, r, b, f)
 	if !ok {
 		return
 	}
-	var stepped post.Stepped
-	var err error
-	switch {
-	case strings.TrimSpace(title) != "":
-		stepped, err = p.s.Store.SetStep(r.Context(), p.s.Person, b.ID, id, post.StepChange{Title: &title, Text: &text})
-	case strings.TrimSpace(text) != "":
-		err = post.Errorf(post.Invalid, "a step needs a title: without one, its sentence must be empty, too, which clears it")
-	default:
-		stepped, err = p.s.Store.ClearStep(r.Context(), p.s.Person, b.ID, id)
-	}
+	stepped, err := p.setStep(r, b.ID, id)
 	if err != nil {
 		p.boardFailed(w, r, b, err, f)
 		return

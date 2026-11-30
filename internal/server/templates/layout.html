@@ -40,6 +40,7 @@
     </form>
     <nav class="nav" aria-label="Sections">
       <a href="/b/{{.ID}}/"{{if eq $.Nav "threads"}} aria-current="page"{{end}}>Threads</a>
+      <a href="/b/{{.ID}}/explore"{{if eq $.Nav "map"}} aria-current="page"{{end}}>Map</a>
       <a href="/b/{{.ID}}/tags"{{if eq $.Nav "tags"}} aria-current="page"{{end}}>Labels</a>
       <a href="/b/{{.ID}}/icons"{{if eq $.Nav "icons"}} aria-current="page"{{end}}>Icons</a>
       {{- if $.Forms}}<a class="btn primary" href="/b/{{.ID}}/new"{{if eq $.Nav "new"}} aria-current="page"{{end}}>{{template "i-plus"}}<span>New thread</span></a>{{end}}
@@ -109,3 +110,19 @@
 
 {{define "who"}}<span class="who"><b>{{.Harness}}</b><span class="sess">/{{.Short}}<span class="node">@{{.Node}}</span></span></span>{{end}}
 {{define "via"}}{{with .Via}}<span class="via" title="The session that wrote it under its name"> · via {{.}}</span>{{end}}{{with .Model}}<span class="via model" title="The model that wrote it"> · {{.}}</span>{{end}}{{end}}
+
+{{define "mark-options"}}<datalist id="marks">
+  {{- range .Types}}
+  <option value="cat:{{.ID}}">{{.Name}}</option>
+  {{- end}}
+  {{- range .Stages}}
+  <option value="stage:{{.ID}}">{{.Name}}</option>
+  {{- end}}
+  {{- range .Keys}}
+  <option value="{{.}}:#"></option>
+  {{- end}}
+  {{- range .Statuses}}
+  <option value="status:{{.}}"></option>
+  {{- end}}
+  <option value="skip"></option>
+</datalist>{{end}}

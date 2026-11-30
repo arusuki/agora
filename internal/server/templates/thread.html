@@ -173,21 +173,7 @@
   </ol>
 
   {{- if .Forms}}
-  <datalist id="marks">
-    {{- range .Defs.Types}}
-    <option value="cat:{{.ID}}">{{.Name}}</option>
-    {{- end}}
-    {{- range .Defs.Stages}}
-    <option value="stage:{{.ID}}">{{.Name}}</option>
-    {{- end}}
-    {{- range .Defs.Keys}}
-    <option value="{{.}}:#"></option>
-    {{- end}}
-    {{- range .Defs.Statuses}}
-    <option value="status:{{.}}"></option>
-    {{- end}}
-    <option value="skip"></option>
-  </datalist>
+  {{template "mark-options" .Defs}}
   <form id="reply" class="card compose reply-box" action="{{.ThreadURL .Focus}}#reply" method="post" enctype="multipart/form-data">
     <div class="compose-head">
       <h2>{{if eq .Focus .Thread.ID}}Reply to the thread{{else}}Reply to #{{.Focus}}{{with .FocusAuthor}} <span class="dim">by {{.}}</span>{{end}}{{end}}</h2>

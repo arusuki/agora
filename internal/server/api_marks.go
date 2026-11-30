@@ -51,10 +51,7 @@ func (s *server) routeMarkAPI(mux *http.ServeMux, b string) {
 		b + "/types/{def}":      "PATCH, DELETE",
 		b + "/stages/{def}":     "PATCH, DELETE",
 	} {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Allow", allow)
-			writeError(w, http.StatusMethodNotAllowed, r.Method+" isn't allowed here: use "+allow)
-		})
+		mux.HandleFunc(path, notAllowed(allow))
 	}
 }
 
