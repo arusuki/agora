@@ -2,7 +2,8 @@
 # Package dependency allowlist. Dependencies point inward only:
 # cmd -> internal/cli -> adapters (internal/config for the configuration
 # file, internal/client for the server's HTTP API, internal/server for
-# serving it, internal/store for the database) -> logic (internal/post).
+# serving it, internal/store for the database) -> logic (internal/post, and
+# internal/explore, which works a board's explore map out of posts and marks).
 # The server reaches the database only through the interface that it
 # declares, which the command line fills with internal/store, so its HTTP
 # code never touches SQL, and the store never touches HTTP.
@@ -37,18 +38,24 @@ violations=$(go list -f '{{.ImportPath}} {{join .Imports " "}}' ./... | while re
 			esac ;;
 		internal/client)
 			case $imp in
-			"$module"/internal/store | "$module"/internal/server | "$module"/internal/cli | "$module"/internal/config)
+			"$module"/internal/store | "$module"/internal/server | "$module"/internal/cli | "$module"/internal/config | "$module"/internal/explore)
 				echo "$rel imports $imp: the client knows only the HTTP API and the shapes in internal/post" ;;
 			esac ;;
 		internal/store)
 			case $imp in
-			"$module"/internal/server | "$module"/internal/client | "$module"/internal/cli | "$module"/internal/config)
+			"$module"/internal/server | "$module"/internal/client | "$module"/internal/cli | "$module"/internal/config | "$module"/internal/explore)
 				echo "$rel imports $imp: the store knows only the schema and internal/post" ;;
 			esac ;;
 		internal/config)
 			case $imp in
-			"$module"/internal/server | "$module"/internal/client | "$module"/internal/cli | "$module"/internal/store)
+			"$module"/internal/server | "$module"/internal/client | "$module"/internal/cli | "$module"/internal/store | "$module"/internal/explore)
 				echo "$rel imports $imp: the configuration knows only its file and internal/post" ;;
+			esac ;;
+		internal/explore)
+			case $imp in
+			"$module"/internal/post) ;;
+			os | os/* | io/fs | path/filepath | net | net/* | "$module"/*)
+				echo "$rel imports $imp: the explore map is worked out of the shapes in internal/post alone, without files, network, or the database" ;;
 			esac ;;
 		internal/post)
 			case $imp in
