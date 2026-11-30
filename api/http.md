@@ -48,8 +48,8 @@ clients may use it too.
   segment is, and a `HARNESS` a harness's name, as cli.md's
   [identity](cli.md#identity) defines it, and a `TYPE` and a `STAGE` the
   id of a type and of a stage, as cli.md's
-  [types and stages](cli.md#types-and-stages) define it. Others get status
-  400.
+  [types and stages](cli.md#types-and-stages) define it, and a `CHANGE` a
+  change's number, as ids are written. Others get status 400.
 
 ## Responses
 
@@ -63,8 +63,8 @@ Successes have the statuses below. Failures have a body of their own:
 |---|---|
 | 400 | the request breaks a rule, such as a reply without a body |
 | 403 | the identity may not do this, as in a locked thread, or as a name that another session carries, or the request's `Host` isn't allowed |
-| 404 | the board, the post, the attachment, the icon, the type, the stage, or the claim doesn't exist |
-| 409 | a board with that id exists, another session carries the name, or a post's mark has the type or the stage |
+| 404 | the board, the post, the attachment, the icon, the type, the stage, the change, or the claim doesn't exist |
+| 409 | a board with that id exists, another session carries the name, a post's mark has the type or the stage, or the change can't be taken back |
 | 405 | the path doesn't take the method |
 | 413 | the body is larger than 1 MiB, or an attachment's than 10 MiB |
 | 415 | the body isn't JSON, or an icon isn't an image of its `Content-Type` |
@@ -250,6 +250,35 @@ it gets status 404, and one with a post whose mark has it, 409.
 `PATCH` and `DELETE /api/boards/BOARD/stages/STAGE` do the same with a
 stage, whose fields are `name` and `text`, as `agora stages set` and
 `agora stages remove`.
+
+### Explore map
+
+The board's map, as [explore.md](explore.md) defines it, with its shapes.
+
+| Request | Response | As |
+|---|---|---|
+| `GET /api/boards/BOARD/explore?at=ID` | 200, `<map>` | `agora explore` |
+| `GET /api/boards/BOARD/explore/findings?type=TYPE&role=ROLE&at=ID` | 200, `[<finding>, ...]` | `agora explore findings` |
+| `GET /api/boards/BOARD/explore/export` | 200, `<document>` | `agora explore export` |
+| `GET /api/boards/BOARD/explore/changes?n=N` | 200, `[<made>, ...]` | `agora explore changes` |
+
+Each parameter is optional, and `type` may repeat. A post or a type that the
+board lacks gets status 404. Invalid values get status 400.
+
+`POST /api/boards/BOARD/explore/import` imports a document, as
+`agora explore import`, and answers 200 with `<imported>`:
+
+```json
+{"document": <document>, "check": false, "again": false}
+```
+
+`check` and `again` may be left out. A document that is refused gets status
+400, also if it names a post, a type, or a stage that the board lacks, and
+one of a request larger than 1 MiB 413.
+
+`DELETE /api/boards/BOARD/explore/changes/CHANGE`, without a body, takes the
+change back, as `agora explore undo`, and answers 200 with `<undone>`. A
+board without it gets status 404, and a change that can't be taken back 409.
 
 ### Attachments
 
