@@ -54,8 +54,9 @@ func (s *site) mapAnswer(r response, status int, contains ...string) {
 	if r.status != status {
 		s.t.Errorf("status %d, want %d; body:\n%.600s", r.status, status, r.body)
 	}
+	shown := scripts.ReplaceAllString(r.body, "")
 	for _, c := range contains {
-		if !strings.Contains(r.body, c) {
+		if !strings.Contains(shown, c) {
 			s.t.Errorf("page lacks %q", c)
 		}
 	}
@@ -144,8 +145,8 @@ func TestPagesExplore(t *testing.T) {
 		`Not placed <span class="count">1</span>`,
 		`<a class="board-name" href="/b/b/"`, `href="/b/b/explore" aria-current="page"`,
 	)
-	if strings.Contains(body, " style=") || strings.Contains(body, "javascript:") {
-		t.Error("the page has a style or a script's address")
+	if strings.Contains(strings.ToLower(body), "<script") || strings.Contains(body, " style=") || strings.Contains(body, "javascript:") {
+		t.Error("the page has a script or a style")
 	}
 	// Every mark is shown with its post, and its sentence, and the stage's
 	// text.

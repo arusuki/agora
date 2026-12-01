@@ -26,7 +26,8 @@ pages' headers; now it has one, and its own `Content-Security-Policy`. The
 tests of the other pages stay. Also `mapPage`, with which the other tests of
 the explore page look at it: it leaves the drawing's data out of what it
 returns, since the data has every map that can be looked back to, and those
-tests are about the lists; and the policy that they compare with is worked out
+tests are about the lists, so `mapAnswer` looks for what a page must have in
+the same; and the policy that they compare with is worked out
 of the answer's own random value.
 
 Not in the gate: `make verify` runs no JavaScript, so what the script does
@@ -52,9 +53,13 @@ Decided here, where 0092 is silent or needs a reading:
   lists differ. `explore_drawing_test.go` checks field by field that each is
   the map that `explore.Map` gives. It is kept, per board, until the board's
   posts or marks change. The first view after a change takes 0.1 s for the
-  real board's 150 posts, and 0.7 to 1.0 s for 1000, on 32 cores, and the
-  next ones 21 ms and 81 ms. This grows about with the square of the posts.
-  The data has 164 KB of the page's 0.9 MB, and for 1000 posts 533 KB of 3.6.
+  mock's 150 posts, and 0.7 to 1.0 s for about 1000, on 32 cores, and the
+  next ones 21 ms and 81 to 92 ms. The data has 164 KB of the page's 0.9 MB,
+  and for 1000 posts 533 KB of 3.6. `drawingOf` alone, on the benchmark's kind
+  of board with 150, 300, 600, 1000, 2000, and 4000 posts, the best of three:
+  23, 59, 191, 462, 1706, and 6925 ms with 32 cores, 21, 69, 238, 662, 2374,
+  and 9643 ms with 4, and 31, 121, 489, 1421, 5619, and 21751 ms with one. It
+  grows with the square of the posts.
 - The details are the lists' own, with their forms, taken from the page. "All
   that a list has is in the drawing" is read as the page's own map: at
   another post than the page's, the details have no marks and forms, and say
@@ -66,8 +71,10 @@ Decided here, where 0092 is silent or needs a reading:
 - Several types may be chosen at once, as the parameter `type` may be given
   more than once. Choosing a type that steps are of by shape dims the steps
   that aren't of it.
-- Words are shortened to the part before a colon where that is unique, and
-  stages' names and sentences to two and three lines.
+- In the words of a step, another step's title is shortened to the part before
+  a full-width colon, if no other step has that part or it is longer than 3
+  characters, so two steps may be named alike. Stages' names and sentences
+  take at most two and three lines, steps' titles three.
 - The address is followed, so `#23` opens the step 23, and so do a link and
   a submitted form's redirect.
 - Now is marked at the step that is now, and, while the last stage is closed,
@@ -79,7 +86,11 @@ Checked by hand, on the mock's board of 150 posts with its 352 marks, and on
 a synthetic one of 918 posts with 1868, served by a scratch server, in Edge.
 Not on the real board's copy, which the user hasn't handed over. All of the
 following ran on the script of this commit (compared with what the server
-sent), with light and a window of 1440x900 unless it says otherwise.
+sent), with light and a window of 1440x900 unless it says otherwise, except:
+the three negative controls, the versions without the fixes, and the server's
+broken rules ran on earlier states of it. The keyboard that couldn't open the
+details and the search that left out findings of no step were found by
+reading the code, not by these checks, which then got both.
 
 - Clicking anything twice at the same place, each step, title's end, switch,
   and a finding: 136 pairs a run at 1440x900 and 1920x1080, 119 at 1366x768,
@@ -95,7 +106,7 @@ sent), with light and a window of 1440x900 unless it says otherwise.
   the mock's board at 1440x900 (light), 1920x1080 (dark), and 1366x768
   (light), and on the synthetic one at the same sizes (light, dark, dark). No
   texts overlap, no dot and no line lies on a text, and no finding is lost.
-  Mid-motion, texts may pass over each other. The checks can see it: with the
+  Mid-motion, texts may pass over each other. The checks could see it on an earlier state: with the
   spacing broken on purpose, 802 lines and 702 dots are on texts, and with
   titles on each other, 1003 texts overlap.
 - Origins: of the 67 on the mock's board, 47 are lines, 2 join, 3 are on the
@@ -120,8 +131,8 @@ sent), with light and a window of 1440x900 unless it says otherwise.
   what the keyboard reaches is in the view (30 of 30 tried). Pinching,
   dragging, the wheel, and the buttons that move do what they say, and a
   drag that begins on a stage opens none.
-- Frames on opening a stage, in one run alone: median 4.2 ms, longest 8.5 to
-  25.2 ms.
+- Frames on opening a stage, with nothing else running: median 4.2 to 8.2 ms,
+  longest 8.5 to 29.0 ms.
 - Forms: a mark given from the details, taken back there, and a step
   renamed, in the page's drawing, lead back to the step with the map drawn
   again.
@@ -132,7 +143,8 @@ sent), with light and a window of 1440x900 unless it says otherwise.
   script, and the page without scripts is the lists.
 - The server's part, 39 rules broken one at a time in a copy: the tests fail
   for 38. The other is an error that can't come, as the maps are at posts
-  that are there. The script's rules weren't broken in this way.
+  that are there. The script's rules weren't broken in this way. A script and
+  a style put into the lists of the final page are noticed by the tests.
 - The new tests, and the changed ones, copied onto the merge base, fail there:
   they don't build.
 
