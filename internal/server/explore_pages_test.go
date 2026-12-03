@@ -551,3 +551,39 @@ func TestPagesExploreChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestPagesExploreForks(t *testing.T) {
+	s := serve(t, post.Identity{})
+	ctx := context.Background()
+	for _, id := range []string{"a", "b", "c", "d"} {
+		s.stage(id, post.StageChange{Name: sp("Stage " + strings.ToUpper(id))})
+	}
+	for i, title := range []string{"One", "Two", "Three", "Four"} {
+		id := s.thread(codex, title, "x")
+		if _, err := s.store.SetStep(ctx, codex, "b", id, post.StepChange{Title: sp(title)}); err != nil {
+			t.Fatal(err)
+		}
+		marks := [][]string{{"stage:a"}, {"stage:b", "succeed:#1", "status:active"}, {"stage:c", "succeed:#1"}, {"stage:d", "succeed:#3"}}[i]
+		if err := s.mark(id, marks...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// b goes on from a and is active, so the main line is a, b; c forks off
+	// a at One, and d off c at Three.
+	body := s.mapPage("", 200, `<p class="map-from">Forks off at <a href="#1">One</a></p>`, `<p class="map-from">Forks off at <a href="#3">Three</a></p>`)
+	at := func(s string) int { return strings.Index(body, `<span class="map-stage-name">`+s+`</span>`) }
+	if !(at("Stage A") < at("Stage C") && at("Stage C") < at("Stage D") && at("Stage D") < at("Stage B")) {
+		t.Errorf("stages at %d, %d, %d, %d: forks aren't after the stage that they go on from", at("Stage A"), at("Stage B"), at("Stage C"), at("Stage D"))
+	}
+	if n := strings.Count(body, `<ol class="map-forks">`); n != 2 {
+		t.Errorf("%d lists of forks, want 2", n)
+	}
+	if n := strings.Count(body, `<p class="map-from">`); n != 2 {
+		t.Errorf("%d stages say what they fork off, want the 2 forks", n)
+	}
+	// How deep each stage's name is in open lists.
+	depth := func(s string) int { b := body[:at(s)]; return strings.Count(b, "<ol") - strings.Count(b, "</ol>") }
+	if d := depth("Stage A"); depth("Stage B") != d || depth("Stage C") != d+1 || depth("Stage D") != d+2 {
+		t.Errorf("depths %d, %d, %d, %d: the forks aren't nested in the stage that they go on from", d, depth("Stage B"), depth("Stage C"), depth("Stage D"))
+	}
+}

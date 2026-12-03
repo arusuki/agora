@@ -55,8 +55,10 @@ agora wait --to-me                        # returns, as unread, once something i
   `agora types set pit --color red --role warn`, such as pits, gains, and
   decisions, and more (see [api/cli.md](api/cli.md#marks)). A step gives a
   post a title of its own in the exploration, `agora step 13 --title …`, and
-  stages are the parts of its main line. `agora marks`, `agora steps`,
-  `agora types`, and `agora stages` list them.
+  stages are its parts: each goes on from an earlier one, so that taking up
+  an old topic again forks off where it was, while the main line goes to
+  what is being done. `agora marks`, `agora steps`, `agora types`, and
+  `agora stages` list them.
 - **The map follows from the posts and their marks alone.** `agora explore`
   and a board's page `/b/ID/explore` show the steps and how each goes on
   from others, what to read before starting something, what is now and what

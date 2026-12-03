@@ -161,6 +161,27 @@ func ways(m post.Map) string {
 	return strings.Join(out, "; ")
 }
 
+// tree writes what each stage goes on from, such as "a*, b<a@2#2", where *
+// marks the main line, @ the step, and # the post, if it goes on by an
+// origin.
+func tree(m post.Map) string {
+	var out []string
+	for _, s := range m.Stages {
+		w := s.ID
+		if s.Main {
+			w += "*"
+		}
+		if f := s.From; f != nil {
+			w += fmt.Sprintf("<%s@%d", f.Stage, f.Step)
+			if f.Post != nil {
+				w += fmt.Sprintf("#%d", *f.Post)
+			}
+		}
+		out = append(out, w)
+	}
+	return strings.Join(out, ", ")
+}
+
 func idle(m post.Map) string {
 	var out []string
 	for _, k := range m.Idle {
@@ -421,14 +442,53 @@ func TestTheWayToNow(t *testing.T) {
 	// Without an exit, a stage ends as the last one does.
 	m = newBoard(t, "1 2 3 4").step(1, 2, 3, 4).mark(1, "stage:a").mark(2, "succeed:#1", "status:active").mark(3, "succeed:#1").mark(4, "stage:b").now()
 	want(t, "without an exit", ways(m), "a: 1,2; b: 4")
-	// An origin of a stage further back is no exit.
+	// An origin of a stage further back is what the stage goes on from, and
+	// the stage between them forks.
 	m = newBoard(t, "1 2 3").step(1, 2, 3).mark(1, "stage:a").mark(2, "stage:b").mark(3, "stage:c", "succeed:#1").now()
-	want(t, "an origin two stages back", ways(m)+" | "+words(m, 1)+" | "+words(m, 3), "a: 1; b: 2; c: 3 | leads 3 | from 1, now")
+	want(t, "an origin two stages back", ways(m)+" | "+tree(m)+" | "+words(m, 1)+" | "+words(m, 3), "a: 1; b: 2; c: 3 | a*, b<a@1, c*<a@1#1 |  | from 1, now")
 	// What isn't the next stage's first step is said at the exit, too.
 	m = newBoard(t, "1 2 3").step(1, 2, 3).mark(1, "stage:a").mark(2, "stage:b", "succeed:#1").mark(3, "succeed:#2", "stage:b").now()
 	want(t, "the next stage's first step alone", words(m, 1), "")
 	m = newBoard(t, "1 2/1 3 4").step(1, 3, 4).mark(1, "stage:a").mark(3, "stage:b", "succeed:#1").mark(4, "stage:b", "succeed:#3", "succeed:#2").now()
 	want(t, "another step of the next stage's way", ways(m)+" | "+words(m, 1), "a: 1; b: 3,4 | leads 4")
+}
+
+func TestStageTree(t *testing.T) {
+	// a: 1, 2; b goes on from 2 and is active at 4; then 5 takes up 1 again
+	// in a stage of its own.
+	base := func() *board {
+		return newBoard(t, "1 2 3 4 5").step(1, 2, 3, 4, 5).mark(1, "stage:a").mark(2, "succeed:#1").
+			mark(3, "stage:b", "succeed:#2").mark(4, "succeed:#3", "status:active").mark(5, "stage:c", "succeed:#1")
+	}
+	m := base().now()
+	want(t, "a fork", ways(m)+" | "+tree(m), "a: 1,2; b: 3,4; c: 5 | a*, b*<a@2#2, c<a@1#1")
+	want(t, "now stays with what is active", fmt.Sprint(*m.Now), "4")
+	want(t, "the line to a fork shows its origin", origins(m, 5)+" | "+words(m, 1)+" | "+words(m, 5), "1@1 way |  | from 1")
+	want(t, "what is done there isn't said", words(m, 4), "now")
+
+	// The main line goes to the newest active step; what was the main line
+	// forks, and its end is also being done.
+	m = base().mark(5, "status:active").now()
+	want(t, "to the newest active", ways(m)+" | "+tree(m), "a: 1; b: 3,4; c: 5 | a*, b<a@2#2, c*<a@1#1")
+	want(t, "now", fmt.Sprint(*m.Now)+" | "+words(m, 4)+" | "+words(m, 5), "5 | active | from 1, now")
+	if stepOf(m, 2).Way || !stepOf(m, 3).Way {
+		t.Errorf("way: 2 is %v, 3 is %v", stepOf(m, 2).Way, stepOf(m, 3).Way)
+	}
+	want(t, "a fork that has nothing active says nothing of it", words(base().unmark(4, "status:active").mark(5, "status:active").now(), 4), "")
+	m = base().unmark(4, "status:active").mark(4, "status:paused").mark(3, "status:active").mark(5, "status:active").now()
+	want(t, "at the end of its way, before what is paused", words(m, 3)+" | "+words(m, 4), "from 2, active | paused")
+
+	// A stage that goes on from none of an earlier one follows the stage
+	// that began just before it, at that one's end, by no origin.
+	m = newBoard(t, "1 2 3 4").step(1, 2, 3, 4).mark(1, "stage:a").mark(2, "succeed:#1").mark(3, "stage:b").mark(4, "stage:c", "succeed:#3").now()
+	want(t, "one after the other", ways(m)+" | "+tree(m), "a: 1,2; b: 3; c: 4 | a*, b*<a@2, c*<b@3#3")
+	// Only stages that began earlier count, so no ring: b begins with 1, a
+	// with 2, which goes on from 1, and b's way with 3, which goes on from 2.
+	m = newBoard(t, "1 2 3").step(1, 2, 3).mark(1, "stage:b").mark(2, "stage:a", "succeed:#1").mark(3, "stage:b", "succeed:#2", "status:active").now()
+	want(t, "no ring", ways(m)+" | "+tree(m)+" | "+words(m, 3), "b: 3 / 1; a: 2 | b*, a<b@1#1 | from 2, now")
+	// The empty map has no stages, and a map of one stage has it alone.
+	m = newBoard(t, "1 2").step(1, 2).mark(2, "succeed:#1").now()
+	want(t, "one stage", tree(m), "*")
 }
 
 func TestWords(t *testing.T) {
@@ -444,7 +504,7 @@ func TestWords(t *testing.T) {
 	m = newBoard(t, "1 2 3 4/1 5/2 6").step(1, 2, 3, 6).mark(2, "succeed:#1").mark(3, "succeed:#2").mark(6, "succeed:#3", "succeed:#5", "succeed:#4").now()
 	want(t, "also goes on from", words(m, 6), "now, later 1@4, later 2@5")
 	for kind, phrase := range map[string]string{"from": "goes on from", "anew": "begins anew", "paused": "paused", "dropped": "dropped", "now": "now",
-		"unnamed": "not named yet", "later": "also goes on from", "uses": "also uses", "leads": "also leads to"} {
+		"unnamed": "not named yet", "later": "also goes on from", "uses": "also uses", "leads": "also leads to", "active": "also being done"} {
 		want(t, kind, post.MapWord{Kind: kind}.Phrase(), phrase)
 	}
 }
@@ -625,6 +685,7 @@ func random(t *testing.T, seed uint64) *board {
 
 // What api/explore.md says of every map holds for random ones.
 func TestRandomMaps(t *testing.T) {
+	forks, byOrigin, alsoDone := 0, 0, 0
 	for seed := range uint64(150) {
 		b := random(t, seed)
 		m := b.now()
@@ -706,6 +767,78 @@ func TestRandomMaps(t *testing.T) {
 			}
 		}
 
+		// The stages make a tree from the first, each going on from one
+		// that began earlier; the main line is one path in it, from the
+		// first to the stage of the last active step, else of the last.
+		index := map[string]int{}
+		for i, st := range m.Stages {
+			index[st.ID] = i
+		}
+		end := len(m.Stages) - 1
+		for _, s := range m.Steps {
+			if s.Status == "active" {
+				end = index[s.Stage]
+			}
+		}
+		for i, st := range m.Stages {
+			f := st.From
+			if (i == 0) != (f == nil) {
+				fail("stage %q goes on from %+v", st.ID, f)
+				continue
+			}
+			if f == nil {
+				continue
+			}
+			p, ok := index[f.Stage]
+			if !ok || p >= i || stepOf(m, f.Step).Stage != f.Stage {
+				fail("stage %q goes on from %+v", st.ID, f)
+				continue
+			}
+			from := m.Stages[p]
+			if f.Post == nil && f.Step != from.Way[len(from.Way)-1] {
+				fail("stage %q goes on from %q by none, not at its end", st.ID, f.Stage)
+			}
+			if f.Post != nil && !slices.Contains(stepOf(m, st.Way[0]).Origins, post.Origin{Step: f.Step, Post: *f.Post, Shown: post.ShownWay}) {
+				fail("stage %q goes on from %+v, which its way's first step doesn't show", st.ID, f)
+			}
+			if st.Main && (!from.Main || f.Step != from.Way[len(from.Way)-1]) {
+				fail("main stage %q goes on from %q at %d, which isn't its exit", st.ID, f.Stage, f.Step)
+			}
+		}
+		path := map[int]bool{}
+		for i := end; len(m.Stages) > 0 && !path[i]; {
+			path[i] = true
+			if m.Stages[i].From == nil {
+				break
+			}
+			i = index[m.Stages[i].From.Stage]
+		}
+		for i, st := range m.Stages {
+			if st.Main != path[i] {
+				fail("stage %q: main is %v, on the way to the main line's end %v", st.ID, st.Main, path[i])
+			}
+			if !st.Main {
+				forks++
+				if st.From.Post != nil {
+					byOrigin++
+				}
+			}
+			last := stepOf(m, st.Way[len(st.Way)-1])
+			active := slices.ContainsFunc(m.Steps, func(s post.MapStep) bool { return s.Stage == st.ID && s.Status == "active" })
+			for _, s := range m.Steps {
+				says := slices.ContainsFunc(s.Words, func(w post.MapWord) bool { return w.Kind == post.WordActive })
+				if s.Stage == st.ID && says != (!st.Main && active && s.ID == last.ID) {
+					fail("step %d of stage %q says also being done: %v", s.ID, st.ID, says)
+				}
+				if says && s.Stage == st.ID {
+					alsoDone++
+				}
+			}
+			if i == end && (m.Now == nil) != (last.Status == "paused" || last.Status == "dropped" || last.Status == "done") || m.Now != nil && i == end && *m.Now != last.ID {
+				fail("now is %v, the main line ends at %d", m.Now, last.ID)
+			}
+		}
+
 		// The same input gives the same map, whatever order posts' marks
 		// come in.
 		if again := b.now(); !reflect.DeepEqual(again, m) {
@@ -754,6 +887,9 @@ func TestRandomMaps(t *testing.T) {
 			strings.Contains(string(j), `"words":null`) || strings.Contains(string(j), `"posts":null`) || strings.Contains(string(j), `"relations":null`) {
 			fail("a list is null: %s %v", j, err)
 		}
+	}
+	if forks < 20 || byOrigin < 5 || alsoDone < 5 {
+		t.Errorf("the boards have %d forks, %d by an origin, %d also being done", forks, byOrigin, alsoDone)
 	}
 }
 

@@ -86,33 +86,7 @@
 </div>
 <ol class="map-line" aria-label="Main line">
   {{- range .Stages}}
-  <li class="card map-stage">
-    <details open>
-      <summary>
-        <span class="map-stage-name">{{.Name}}</span>
-        <span class="map-stage-n">{{.Plural}}</span>
-        {{- range .Counts}}<span class="map-count" title="{{.Name}}"><span class="shape {{.Shape}} {{.Color}}" aria-hidden="true"></span>{{.N}}<span class="sr"> {{.Name}}</span></span>{{end}}
-      </summary>
-      {{- if .Pending}}
-      <p class="map-text dim">What came of it isn't known yet.</p>
-      {{- else if .Text}}
-      <p class="map-text">{{range .Text}}{{if .To}}<a class="ref" href="{{$.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p>
-      {{- end}}
-      <ol class="map-way">
-        {{- range .Way}}
-        {{template "map-step" .}}
-        {{- end}}
-      </ol>
-      {{- if .Beginnings}}
-      <h3 class="map-off">Off the main line</h3>
-      <ol class="map-aside">
-        {{- range .Beginnings}}
-        {{template "map-step" .}}
-        {{- end}}
-      </ol>
-      {{- end}}
-    </details>
-  </li>
+  {{template "map-stage" .}}
   {{- end}}
 </ol>
 {{- if .Unplaced}}
@@ -177,6 +151,46 @@
 {{define "map-finding"}}{{$page := .Page}}<li class="finding" title="{{.Given}}"><span class="shape {{.Shape}} {{.Color}}" aria-hidden="true"></span><span class="sr">{{.Name}}: </span><a href="{{$page.InThread .Thread .Post}}">{{.Title}}</a>
   {{- if .Text}} <span class="map-text">{{range .Text}}{{if .To}}<a class="ref" href="{{$page.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</span>{{end}}
   {{- with .Step}} <a class="map-of" href="#{{.ID}}">in {{.Title}}</a>{{end}}</li>{{end}}
+
+{{define "map-stage"}}<li class="card map-stage">
+    <details open>
+      <summary>
+        <span class="map-stage-name">{{.Name}}</span>
+        <span class="map-stage-n">{{.Plural}}</span>
+        {{- range .Counts}}<span class="map-count" title="{{.Name}}"><span class="shape {{.Shape}} {{.Color}}" aria-hidden="true"></span>{{.N}}<span class="sr"> {{.Name}}</span></span>{{end}}
+      </summary>
+      {{- with .At}}
+      <p class="map-from">Forks off at <a href="#{{.ID}}">{{.Title}}</a></p>
+      {{- end}}
+      {{- if .Pending}}
+      <p class="map-text dim">What came of it isn't known yet.</p>
+      {{- else if .Text}}
+      <p class="map-text">{{range .Text}}{{if .To}}<a class="ref" href="{{$.Page.PostURL .To}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}</p>
+      {{- end}}
+      <ol class="map-way">
+        {{- range .Way}}
+        {{template "map-step" .}}
+        {{- end}}
+      </ol>
+      {{- if .Beginnings}}
+      <h3 class="map-off">Off the main line</h3>
+      <ol class="map-aside">
+        {{- range .Beginnings}}
+        {{template "map-step" .}}
+        {{- end}}
+      </ol>
+      {{- end}}
+      {{- if .Forks}}
+      <h3 class="map-off">Forks</h3>
+      <ol class="map-forks">
+        {{- range .Forks}}
+        {{template "map-stage" .}}
+        {{- end}}
+      </ol>
+      {{- end}}
+    </details>
+  </li>
+{{- end}}
 
 {{define "map-step"}}{{$page := .Page}}{{$step := .}}<li class="mstep" id="{{.ID}}">
   <div class="mstep-head">

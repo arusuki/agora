@@ -316,7 +316,9 @@ func (g mapPrinter) print() {
 		c.printf("no steps: agora step ID --title TITLE begins the map\n")
 	}
 	for _, s := range g.m.Stages {
-		g.stage(s)
+		if s.Main {
+			g.stage(s)
+		}
 	}
 	var rest []string
 	for _, u := range g.m.Unplaced {
@@ -355,19 +357,32 @@ func (g mapPrinter) findings(heading string, fs []post.Finding) {
 	g.c.printf("\n")
 }
 
+// stageName is what the map calls a stage.
+func stageName(s post.MapStage) string {
+	switch {
+	case s.Name != "":
+		return s.Name
+	case s.ID != "":
+		return s.ID
+	}
+	return "without a stage"
+}
+
+// stage prints a stage, then the stages that fork off it.
 func (g mapPrinter) stage(s post.MapStage) {
-	name := s.Name
-	if name == "" {
-		name = s.ID
-	}
-	if name == "" {
-		name = "without a stage"
-	}
+	name := stageName(s)
 	text := s.Text
 	if s.Pending {
 		text = "pending"
 	}
 	g.c.printf("%s\n", said(fmt.Sprintf("== %s (%s)", name, plural(s.Steps, "step", "steps")), "", text))
+	if f := s.From; !s.Main {
+		for _, p := range g.m.Stages {
+			if p.ID == f.Stage {
+				g.c.printf("  forks off %s at #%d %s\n", stageName(p), f.Step, g.steps[f.Step].Title)
+			}
+		}
+	}
 	for _, id := range s.Way {
 		g.step(id, 1)
 	}
@@ -376,6 +391,11 @@ func (g mapPrinter) stage(s post.MapStage) {
 		g.step(id, 2)
 	}
 	g.c.printf("\n")
+	for _, f := range g.m.Stages {
+		if !f.Main && f.From.Stage == s.ID {
+			g.stage(f)
+		}
+	}
 }
 
 // step prints a step at depth, with what hangs on it.

@@ -308,3 +308,34 @@ func undoneChange(t *testing.T, e *testEnv) int64 {
 	}
 	return last
 }
+
+func TestExploreForks(t *testing.T) {
+	e := exploreEnv(t)
+	e.ok(t, "stages", "set", "side", "--name", "Aside")
+	e.ok(t, "stages", "set", "more", "--name", "Further")
+	e.ok(t, "mark", "4", "status:active")
+	e.ok(t, "post", "--title", "Back to it", "-m", "x")
+	e.ok(t, "post", "--title", "Then", "-m", "x")
+	e.ok(t, "step", "5", "--title", "Back")
+	e.ok(t, "step", "6", "--title", "Then")
+	e.ok(t, "mark", "5", "stage:side", "succeed:#1", "status:active")
+	e.ok(t, "mark", "6", "stage:more", "succeed:#4")
+	// The newest active step is 5, so the main line is Memory, then Aside;
+	// Further forks off Memory at #4, and is printed after it, before Aside.
+	out := e.ok(t, "explore")
+	e.wantLines(t, out, "now: #5 Back", "== Further (1 step)", "  forks off Memory at #4 Second", "== Aside (1 step)")
+	order := func(out string) bool {
+		i, j, k := strings.Index(out, "== Memory"), strings.Index(out, "== Further"), strings.Index(out, "== Aside")
+		return i < j && j < k && strings.Count(out, "forks off") == 1
+	}
+	if !order(out) {
+		t.Errorf("explore:\n%s", out)
+	}
+	// With 6 active, what was the main line forks, and is also being done.
+	e.ok(t, "mark", "6", "status:active")
+	out = e.ok(t, "explore")
+	e.wantLines(t, out, "now: #6 Then", "== Aside (1 step)", "  forks off Memory at #1 First", "  #5 Back", "    - also being done", "== Further (1 step)")
+	if i, j, k := strings.Index(out, "== Memory"), strings.Index(out, "== Aside"), strings.Index(out, "== Further"); !(i < j && j < k) || strings.Count(out, "forks off") != 1 {
+		t.Errorf("explore:\n%s", out)
+	}
+}

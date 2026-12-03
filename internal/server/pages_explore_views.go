@@ -89,8 +89,10 @@ type findingView struct {
 	Given        string
 }
 
-// mapStageView is a stage of the main line.
+// mapStageView is a stage of the main line, or one that forks off another.
 type mapStageView struct {
+	// Page is the page that it is on, for what its template asks of it.
+	Page     *mapView
 	ID, Name string
 	Pending  bool
 	Text     []post.RefPiece
@@ -98,6 +100,10 @@ type mapStageView struct {
 	Steps    int
 	// Way are the way's steps, and Beginnings those off it.
 	Way, Beginnings []*mapStepView
+	// At is, for a fork, the step that it goes on from, and Forks are the
+	// stages that fork off it.
+	At    *stepLink
+	Forks []mapStageView
 }
 
 // typeCount is how many findings of a type a stage has.
@@ -258,7 +264,9 @@ func (g *mapper) fill() {
 	}
 	g.search()
 	for _, s := range g.m.Stages {
-		v.Stages = append(v.Stages, g.stage(s))
+		if s.Main {
+			v.Stages = append(v.Stages, g.stage(s))
+		}
 	}
 	for _, u := range g.m.Unplaced {
 		v.Unplaced = append(v.Unplaced, postLine{ID: u.ID, Thread: u.Thread, Heading: u.Heading})
@@ -319,7 +327,11 @@ func (g *mapper) finding(f post.Finding, of bool) findingView {
 
 // stage is a stage, with its steps.
 func (g *mapper) stage(s post.MapStage) mapStageView {
-	v := mapStageView{ID: s.ID, Name: s.Name, Pending: s.Pending, Steps: s.Steps}
+	v := mapStageView{Page: g.v, ID: s.ID, Name: s.Name, Pending: s.Pending, Steps: s.Steps}
+	if !s.Main {
+		at := g.link(s.From.Step)
+		v.At = &at
+	}
 	if v.Name == "" {
 		v.Name = s.ID
 	}
@@ -343,6 +355,11 @@ func (g *mapper) stage(s post.MapStage) mapStageView {
 	}
 	for _, id := range s.Beginnings {
 		v.Beginnings = append(v.Beginnings, g.step(id))
+	}
+	for _, f := range g.m.Stages {
+		if !f.Main && f.From.Stage == s.ID {
+			v.Forks = append(v.Forks, g.stage(f))
+		}
 	}
 	return v
 }

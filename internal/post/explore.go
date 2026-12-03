@@ -118,6 +118,18 @@ type MapStage struct {
 	Way        []int64 `json:"way"`
 	Beginnings []int64 `json:"beginnings"`
 	Steps      int     `json:"steps"`
+	// Main is whether it is on the main line, and From the stage that it
+	// goes on from, or nil for the first.
+	Main bool       `json:"main"`
+	From *StageFrom `json:"from"`
+}
+
+// StageFrom is where a stage goes on from: a stage, at one of its steps, and
+// the post by which it does, or nil if it only began after that stage.
+type StageFrom struct {
+	Stage string `json:"stage"`
+	Step  int64  `json:"step"`
+	Post  *int64 `json:"post"`
 }
 
 // MapStep is a step of a map, as its <map step> shape.
@@ -176,6 +188,7 @@ const (
 	WordLater   = "later"
 	WordUses    = "uses"
 	WordLeads   = "leads"
+	WordActive  = "active"
 )
 
 // Phrase returns the kind's words, as api/explore.md lists them.
@@ -193,6 +206,8 @@ func (w MapWord) Phrase() string {
 		return "also uses"
 	case WordLeads:
 		return "also leads to"
+	case WordActive:
+		return "also being done"
 	}
 	return w.Kind
 }

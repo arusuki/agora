@@ -16,7 +16,13 @@ func (g *graph) pending(last int64) bool {
 func (g *graph) mapStages() []post.MapStage {
 	out := []post.MapStage{}
 	for _, s := range g.stages {
-		m := post.MapStage{ID: s.id, Pending: g.pending(g.lastOf[s.id]), Way: ids(s.way), Beginnings: []int64{}, Steps: len(s.steps)}
+		m := post.MapStage{ID: s.id, Pending: g.pending(g.lastOf[s.id]), Way: ids(s.way), Beginnings: []int64{}, Steps: len(s.steps), Main: s.main}
+		if s.from != nil {
+			m.From = &post.StageFrom{Stage: s.from.id, Step: s.at.id}
+			if s.by != nil {
+				m.From.Post = &s.by.post
+			}
+		}
 		for _, d := range g.x.Stages {
 			if d.ID == s.id {
 				m.Name, m.Text = d.Name, d.Text

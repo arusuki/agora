@@ -121,12 +121,12 @@ func TestAPIExplore(t *testing.T) {
 	step1 := `{"id":1,"thread":1,"title":"First","text":"Came of it (#2).","refs":[2],"named":true,"pending":false,"stage":"mem","types":[],"status":"","posts":[1,2,3],"way":true,"on":null,"joins":[],"origins":[],"words":[],"relations":[]}`
 	step4 := `{"id":4,"thread":4,"title":"Next","text":"","refs":[],"named":false,"pending":false,"stage":"mem","types":[],"status":"","posts":[4,5],"way":true,"on":1,"joins":[],"origins":[{"step":1,"post":2,"shown":"line"}],` +
 		`"words":[{"kind":"now","steps":[],"post":null},{"kind":"unnamed","steps":[],"post":null}],"relations":[{"key":"informs","post":5,"to":2,"step":1}]}`
-	stage := `{"id":"mem","name":"Memory","text":"Came of #1.","pending":false,"way":[1,4],"beginnings":[],"steps":2}`
+	stage := `{"id":"mem","name":"Memory","text":"Came of #1.","pending":false,"way":[1,4],"beginnings":[],"steps":2,"main":true,"from":null}`
 	rest := `"unplaced":[],"skipped":[],"idle":[]}`
 	b.answers("GET", "/explore", "", 200, `{"board":"b","at":null,"types":[`+pit+`,`+open+`],"stages":[`+stage+`],"steps":[`+step1+`,`+step4+`],"now":4,"findings":[`+findings+`,`+waiting+`],"waiting":[`+waiting+`],`+rest)
 
 	// Looking back.
-	b.answers("GET", "/explore?at=2", "", 200, `{"board":"b","at":2,"types":[`+pit+`,`+open+`],"stages":[{"id":"mem","name":"Memory","text":"","pending":true,"way":[1],"beginnings":[],"steps":1}],`+
+	b.answers("GET", "/explore?at=2", "", 200, `{"board":"b","at":2,"types":[`+pit+`,`+open+`],"stages":[{"id":"mem","name":"Memory","text":"","pending":true,"way":[1],"beginnings":[],"steps":1,"main":true,"from":null}],`+
 		`"steps":[{"id":1,"thread":1,"title":"First","text":"","refs":[],"named":true,"pending":true,"stage":"mem","types":[],"status":"","posts":[1,2],"way":true,"on":null,"joins":[],"origins":[],"words":[{"kind":"now","steps":[],"post":null}],"relations":[]}],`+
 		`"now":1,"findings":[`+findings+`],"waiting":[],"unplaced":[],"skipped":[],"idle":[]}`)
 	for _, at := range []string{"0", "x", "-1", "99999999999999999999"} {

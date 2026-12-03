@@ -68,12 +68,25 @@ type origin struct {
 	shown string
 }
 
-// stage is a stage of the main line.
+// stage is a stage of the map. The stages make a tree: each but the first
+// goes on from one that began before it, at a step of that one.
 type stage struct {
+	// i is its place among the stages, which are in the order that they
+	// began in.
+	i     int
 	id    string
 	steps []*step
 	way   []*step
-	// exit is the step that the next stage's way goes on from, or nil.
+	// from is the stage that it goes on from, at the step at, by the origin
+	// by of its way's first step, or by nothing if that is nil: then it goes
+	// on from the stage that began before it, at that one's end. All three
+	// are nil for the first stage.
+	from *stage
+	at   *step
+	by   *origin
+	// main is whether it is on the main line, and exit, for one on it but
+	// the last, where its way ends: the step that the next one goes on from.
+	main bool
 	exit *step
 }
 
@@ -299,7 +312,7 @@ func (g *graph) assignStages() {
 			n.stage = g.stages[len(g.stages)-1]
 		}
 		if n.stage == nil {
-			n.stage = &stage{}
+			n.stage = &stage{i: len(g.stages)}
 			if mark != nil {
 				n.stage.id = mark.Word
 			}
@@ -360,32 +373,64 @@ func (s *stage) end() *step {
 	return end
 }
 
-// ways works out the way to now, from the last stage back.
+// ways works out the ways, what each stage goes on from, the main line, and
+// now: the main line from its end back, then the forks.
 func (g *graph) ways() {
-	for i := len(g.stages) - 1; i >= 0; i-- {
-		s := g.stages[i]
-		if i+1 < len(g.stages) {
-			for _, o := range g.stages[i+1].way[0].rest {
-				if o.stage == s {
-					s.exit = o.step
-					break
-				}
-			}
-		}
-		n := s.exit
-		if n == nil {
-			n = s.end()
-		}
-		for ; n != nil; n = n.on {
-			n.way = true
-			s.way = append(s.way, n)
-		}
-		slices.Reverse(s.way)
+	if len(g.stages) == 0 {
+		return
 	}
-	if len(g.stages) > 0 {
-		if way := g.stages[len(g.stages)-1].way; !resting(way[len(way)-1]) {
-			g.now = way[len(way)-1]
+	last := g.stages[len(g.stages)-1]
+	for _, n := range g.steps {
+		if n.status == "active" {
+			last = n.stage
 		}
+	}
+	for s, end := last, last.end(); ; {
+		s.main = true
+		g.walk(s, end)
+		p := s.from
+		if p == nil {
+			break
+		}
+		p.exit = s.at
+		if p.exit == nil {
+			p.exit = p.end()
+		}
+		s, end = p, p.exit
+	}
+	for _, s := range g.stages {
+		if !s.main {
+			g.walk(s, s.end())
+		}
+	}
+	for _, s := range g.stages {
+		if s.from != nil && s.at == nil {
+			s.at = s.from.way[len(s.from.way)-1]
+		}
+	}
+	if way := last.way; !resting(way[len(way)-1]) {
+		g.now = way[len(way)-1]
+	}
+}
+
+// walk gives the stage s its way, which ends at end, and what it goes on
+// from: the first of its way's first step's remaining origins that is in a
+// stage that began earlier, else the stage that began just before it, at a
+// step that ways sets once that stage's way is there.
+func (g *graph) walk(s *stage, end *step) {
+	for n := end; n != nil; n = n.on {
+		n.way = true
+		s.way = append(s.way, n)
+	}
+	slices.Reverse(s.way)
+	for _, o := range s.way[0].rest {
+		if o.stage.i < s.i {
+			s.from, s.at, s.by = o.stage, o.step, o
+			return
+		}
+	}
+	if s.i > 0 {
+		s.from = g.stages[s.i-1]
 	}
 }
 
@@ -415,17 +460,13 @@ func (g *graph) relate() {
 
 // show works out how the map shows each origin, and what it says in words.
 func (g *graph) show() {
-	next := map[*stage]*step{} // the first step of the next stage's way
-	for i := range g.stages[:max(0, len(g.stages)-1)] {
-		next[g.stages[i]] = g.stages[i+1].way[0]
-	}
 	for _, n := range g.steps {
 		for _, o := range n.rest {
 			switch {
 			case o.shown != "":
 			case o.stage == n.stage && n.joins(o.step):
 				o.shown = post.ShownJoin
-			case o.stage.exit == o.step && next[o.stage] == n:
+			case n.stage.by == o:
 				o.shown = post.ShownWay
 			default:
 				o.shown = post.ShownLeads
@@ -472,6 +513,8 @@ func (g *graph) say(n *step) []post.MapWord {
 	}
 	if n == g.now {
 		say(post.WordNow, nil)
+	} else if s := n.stage; !s.main && n == s.way[len(s.way)-1] && slices.ContainsFunc(s.steps, func(m *step) bool { return m.status == "active" }) {
+		say(post.WordActive, nil)
 	}
 	if !n.named {
 		say(post.WordUnnamed, nil)
