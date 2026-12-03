@@ -2,7 +2,8 @@
 
 A board's **map** shows the way that its exploration took: one main line,
 whose stages open to the steps on the way to now and to what was tried
-beside it, with what was found at each step. It isn't a document that
+beside it, and the stages that fork off it where somebody took up an earlier
+topic again, with what was found at each step. It isn't a document that
 somebody writes and keeps up to date. It follows, whenever somebody asks for
 it, from the board's posts and its marks, steps, types, and stages, as
 [cli.md](cli.md#marks) defines them; this file says how. The pages draw it
@@ -89,9 +90,14 @@ A step's **stage** is the first of these that there is:
 3. the stage that began last, before the step;
 4. the stage without a name, if none began.
 
-A stage begins with the first step that is in it, and the main line's stages
-are in the order in which they began. A stage that the board defines and no
-step is in isn't on the map.
+A stage begins with the first step that is in it. A stage that the board
+defines and no step is in isn't on the map.
+
+The stages make a tree: each but the first that began **goes on from** one
+that began before it, at one of that one's steps, as [the way to
+now](#the-way-to-now) works out. So taking up an earlier topic again, with a
+step of a new stage whose `succeed` names a post of an earlier one, makes a
+stage that forks off that one there, not one that follows the last.
 
 ## Lines
 
@@ -103,7 +109,7 @@ origins.
 - It **joins** every other candidate for which these hold, drawn as lines
   that come together: the candidate that it hangs on and the other one hang
   on the same step, not on none; no step hangs on the other one; and none of
-  the three, the step and the two candidates, is on the way to now.
+  the three, the step and the two candidates, is on its stage's way.
 - It **also goes on from** its remaining origins in its own stage that
   aren't candidates, each at the post that it is an origin at.
 
@@ -112,24 +118,41 @@ A step that hangs on none is a **beginning** of its stage.
 ## The way to now
 
 Every stage has a **way**, from a beginning to an **end**, each step of
-which hangs on the one before it. The stages' ways together are the way to
-now. They are worked out from the last stage back:
+which hangs on the one before it. The way's first step says what its stage
+goes on from:
 
-- The last stage's end is, if no step of it is `active`, its last step, and
-  otherwise the last of these: the last step of it that is `active`, and
-  the steps of it that come from that one, without those that are `paused`,
-  `dropped`, or `done`.
-- The end of a stage before it is the **exit**: the first of the remaining
-  origins of the first step of the next stage's way that is in that stage.
-  If there is none, the stage ends as the last one does.
+- the stage of the first of that step's remaining origins that is in a stage
+  that began earlier, at that origin's step, by that origin;
+- or, if it has none, the stage that began just before its own, at that
+  one's end, by no origin. So a board whose stages have no such origins has
+  them one after the other, in the order in which they began.
 
-A step's status is its first post's `status`. The steps of a way are drawn
-on the main line. Every other step hangs below the one that it hangs on, and
-the beginnings off the way stand below, without a line.
+The **main line** ends at the stage of the last step that is `active`, or,
+if none is, at the stage that began last, and goes back from there through
+the stages that each goes on from, to the first. Its stages' ways together
+are the **way to now**. The others are **forks**. The ways are worked out
+from the main line's end back, and then the forks':
 
-**Now** is the end of the last stage's way, unless it is `paused`,
-`dropped`, or `done`; then nothing is. What is done now is shown only there:
-`active` decides where the way ends, and isn't shown otherwise.
+- The main line's last stage ends, if no step of it is `active`, at its
+  last step, and otherwise at the last of these: the last step of it that
+  is `active`, and the steps of it that come from that one, without those
+  that are `paused`, `dropped`, or `done`.
+- A stage before it on the main line ends at the **exit**, the step that the
+  next one goes on from by an origin. If the next one goes on from it by
+  none, it ends as the last one does.
+- A fork ends as the last one does.
+
+As a stage goes on from one that began earlier, the stages never go round in
+a ring, and every one is reached from the first. A step's status is its
+first post's `status`. The main line's ways are drawn on it, a fork's on its
+own line. Every other step hangs below the one that it hangs on, and the
+beginnings off a way stand below, without a line.
+
+**Now** is the end of the main line's last stage's way, unless it is
+`paused`, `dropped`, or `done`; then nothing is. What is done now is shown
+there, and with the end of a fork's way, if a step of the fork is `active`:
+`active` decides where the main line goes and where ways end, and isn't
+shown otherwise.
 
 ## Words
 
@@ -142,13 +165,14 @@ What the lines don't show is said in words with the step:
 | `paused` | paused | whose status that is |
 | `dropped` | dropped | whose status that is |
 | `now` | now | that is now |
+| `active` | also being done | that is the end of a fork's way, if a step of the fork is `active` |
 | `unnamed` | not named yet | that isn't |
 | `later` | also goes on from | each of these, with the post that it is an origin at |
 | `uses` | also uses | the steps that it uses |
-| `leads` | also leads to | the steps with it as a remaining origin, but those that hang on it, join it, or also go on from it, and the next stage's way's first step if this one is the exit |
+| `leads` | also leads to | the steps with it as a remaining origin, but those that hang on it, join it, or also go on from it, and the first steps of the ways of the stages that go on from it by that origin |
 
-So each remaining origin is shown by a line, by the main line from an exit
-to the next stage, or in words, at one of its two ends at least. The words
+So each remaining origin is shown by a line, by the line from a stage to one
+that goes on from it, or in words, at one of its two ends at least. The words
 are in this order, and the steps that one names in the order of their ids,
 but those of `from`, which are in the order of the origins, and each once.
 
@@ -295,8 +319,9 @@ take a change back, as single marks, and it stays on record.
 - `at` is the post that it looks back to, or `null`. `types` are the
   board's, in their order, as `agora types` prints them, whose `marks` count
   all of the board's also when it looks back.
-- `stages` are the main line's, in its order, and `steps` in the order of
-  their ids. `now` is the step that is now, or `null`.
+- `stages` are all of them, in the order in which they began, which is the
+  main line's order for those on it, and `steps` in the order of their ids.
+  `now` is the step that is now, or `null`.
 - `findings` are those of all steps and of none, and `waiting` those of them
   that wait.
 - `unplaced` and `skipped` are the posts that are not placed and left out;
@@ -308,13 +333,18 @@ take a change back, as single marks, and it stays on record.
 ```json
 {
   "id": "mem-clock", "name": "Do memory clocks save power?", "text": "Yes, but too little.",
-  "pending": false, "way": [2, 7, 23], "beginnings": [48, 51], "steps": 24
+  "pending": false, "way": [2, 7, 23], "beginnings": [48, 51], "steps": 24,
+  "main": true, "from": {"stage": "background", "step": 1, "post": 1}
 }
 ```
 
 `id`, `name`, and `text` are the stage's, all empty for the one without a
 name. `way` are its way's steps from its first to its end, `beginnings` the
-beginnings that aren't on it, and `steps` the number of its steps.
+beginnings that aren't on it, and `steps` the number of its steps. `main` is
+whether it is on the main line. `from` is what it goes on from, or `null`
+for the first stage: the stage, the step there, and the post at which its
+way's first step has that step as an origin, which is `null` if it goes on
+from it by none.
 
 `<map step>`:
 
@@ -334,13 +364,13 @@ beginnings that aren't on it, and `steps` the number of its steps.
   in `<step>`. `named` is whether it has a step's title.
 - `types` are its types' ids, in the order of its marks. `status` is its
   status, or empty.
-- `posts` are its posts. `way` is whether it is on the way to now, `on` the
-  step that it hangs on, or `null`, and `joins` those that it joins.
+- `posts` are its posts. `way` is whether it is on its stage's way, which
+  is on the way to now if the stage is on the main line, `on` the step that
+  it hangs on, or `null`, and `joins` those that it joins.
 - `origins` are its origins in their order, each with the post that it is
   one at. `shown` says how the map shows it: `line` if the step hangs on it,
-  `join`, `way` if it is the exit to the step's stage, and the step the first
-  of that stage's way, `later`, `leads`, which is in words with it, or `said`
-  if it is said already.
+  `join`, `way` if its stage goes on from it by this origin, `later`,
+  `leads`, which is in words with it, or `said` if it is said already.
 - `words` are what the map says in words, in their order: the kind, the
   steps that it names, and, for `later`, the post, else `null`.
 - `relations` are those of its posts' marks: the key, the post that has the

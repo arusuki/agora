@@ -720,8 +720,11 @@ Removes the stage `ID`, as `agora types remove` does a type.
 
 Prints the board's map (see [explore.md](explore.md)): what to read before
 starting something, which are the findings of the types whose role is
-`warn`, what is now and what waits, and the main line, each stage with the
-steps of its way, what hangs below them, their words, and their findings.
+`warn`, what is now and what waits, and the stages, each with the steps of
+its way, what hangs below them, their words, and their findings: those of
+the main line in its order, each followed by the stages that fork off it, in
+the order in which they began, and so on, each of these saying what it goes
+on from.
 Posts that aren't placed and marks without effect are at the end. With
 `--at`, the map at post `ID` (see
 [explore.md](explore.md#looking-back)); fails if it doesn't exist.

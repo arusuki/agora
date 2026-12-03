@@ -185,7 +185,10 @@ The page shows, in nested lists that open and close without a script:
 - the main line: its stages in order, each with its name, its sentence, and
   how many findings of each type its steps have. A stage opens to the steps
   of its way, in order, and, after them, the beginnings off the way. What
-  hangs on a step that isn't on the way is in a list below it, and so on;
+  hangs on a step that isn't on the way is in a list below it, and so on.
+  After them come the stages that fork off it, in the order in which they
+  began, each saying the step that it goes on from, with a link to it, and
+  opening as a stage does, to its own forks, too;
 - each step, with its title, its types with their shapes and colors, its
   sentence, its words, and its findings, each with its type's color, its
   name, and its sentence. It opens to its origins and what it leads to, its
@@ -210,6 +213,14 @@ drawing, too. It does this:
   types' colors. A click on a stage opens it and closes the one that was
   open; another click closes it. Open, its way's steps are on the main line
   between it and the next stage.
+- A fork is below the stage that it goes on from, on a line of its own that
+  leaves that stage, and below everything that is drawn above it, and opens
+  in the same way, along its own line. While the stage that it goes on from
+  is open, the fork is a button that hangs on the step that it goes on from
+  as a step would, after what hangs there, and is folded with it. A click
+  on the button opens the fork with it at the place of the button, and a
+  click there brings the button back. A closed fork that has a step
+  `active` is marked as being done.
 - Every other step is below the one that it hangs on, and to the right of
   its side branch's beginning as later ones follow. One step after another
   goes on to the right; several part above and below at one place, and none
