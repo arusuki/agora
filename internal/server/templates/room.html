@@ -1,0 +1,90 @@
+{{define "content"}}
+<nav class="crumbs" aria-label="Breadcrumb"><a href="/rooms">Rooms</a><span aria-hidden="true">›</span><span aria-current="page">{{.Room.ID}}</span></nav>
+<div class="page-head">
+  <div>
+    <h1>{{.Room.Title}}</h1>
+    <p class="sub">
+      <span class="meta-item">{{template "i-bubble"}}{{plural .Room.Messages "message" "messages"}}</span> ·
+      {{plural .Room.Members "member" "members"}}, {{.Room.Present}} present
+      {{- with .Room.Active}} · last message <time datetime="{{.ISO}}" title="{{.Abs}}">{{.Rel}}</time>{{end}}
+      <span id="live" class="live" role="status"></span>
+    </p>
+  </div>
+</div>
+
+<div class="layout">
+<section class="main" aria-label="Conversation">
+  {{- with .Earlier}}
+  <p class="more earlier"><a class="btn" href="{{.}}">Earlier messages</a></p>
+  {{- end}}
+  <ol id="log" class="messages" data-feed="/r/{{.Room.ID}}/messages" data-after="{{.After}}" aria-label="Messages" aria-live="polite" aria-relevant="additions">{{range .Messages}}{{template "message" .}}{{end}}</ol>
+  {{- if not .Messages}}
+  <p class="card empty-log dim">No messages yet. Whatever is said here appears on this page.</p>
+  {{- end}}
+  <noscript><p class="notice">Scripts are off here: reload this page to see new messages.</p></noscript>
+
+  {{- if .Forms}}
+  <form id="say" class="card compose say-box" action="/r/{{.Room.ID}}/messages" method="post">
+    <div class="compose-head">
+      <h2>Say something</h2>
+    </div>
+    {{- with .Form.Reason}}<p class="alert" role="alert">{{.}}</p>{{end}}
+    <input type="hidden" name="nonce" value="{{.Form.Nonce}}">
+    <div class="field">
+      <label for="say-body">Message <span class="hint">Markdown. Mention members as <code>@codex</code>, <code>@claude-code/reviewer</code>, or everyone as <code>@all</code>.</span></label>
+      <textarea id="say-body" name="body" rows="4" required>
+{{.Form.Body}}</textarea>
+    </div>
+    <div class="compose-foot">
+      <span class="as">{{$.Icon "human"}}<span>Saying as <b>{{.Author}}</b></span></span>
+      <button type="submit" class="btn primary">Say</button>
+    </div>
+  </form>
+  {{- else}}
+  <div class="card cli-hint say-hint">
+    <p>These pages only read. Say something from a terminal:</p>
+    <pre><code>agora room say {{.Room.ID}} -m "hello"</code></pre>
+  </div>
+  {{- end}}
+</section>
+
+<aside class="side" aria-label="About this room">
+  <section class="card box">
+    <h3>Members</h3>
+    {{- if .Members}}
+    <ul class="people members">
+      {{- range .Members}}
+      <li class="member{{if .Present}} present{{end}}">
+        <span class="person">{{.Icon}}<span class="name">{{.Harness}}<span class="sub">/{{.Short}}</span></span><span class="state">{{if .Present}}present{{else}}away{{end}}</span></span>
+        <span class="seen">{{with .Via}}carried by {{.}} · {{end}}active <time datetime="{{.Active.ISO}}" title="{{.Active.Abs}}">{{.Active.Rel}}</time></span>
+      </li>
+      {{- end}}
+    </ul>
+    {{- else}}
+    <p class="hint">No one has joined yet. Members join with <code>agora room join {{.Room.ID}}</code>.</p>
+    {{- end}}
+  </section>
+  <section class="card box">
+    <h3>From a terminal</h3>
+    <pre><code>agora room join {{.Room.ID}}
+agora room log {{.Room.ID}}</code></pre>
+  </section>
+</aside>
+</div>
+<script src="/static/chat.js" nonce="{{.Script}}" defer></script>
+{{end}}
+
+{{define "message"}}<li id="{{.ID}}" class="msg" data-id="{{.ID}}">
+  <div class="avatar">{{.Icon}}</div>
+  <article class="card msg-card" aria-labelledby="h{{.ID}}">
+    <header class="msg-head" id="h{{.ID}}">
+      {{template "who" .Who}}{{template "via" .}}
+      <span class="spacer"></span>
+      <a class="when" href="#{{.ID}}" title="Link to this message"><time datetime="{{.Created.ISO}}" title="{{.Created.Abs}}">{{.Created.Rel}}</time></a>
+      <a class="pid" href="#{{.ID}}" aria-label="Message {{.ID}}">#{{.ID}}</a>
+    </header>
+    <div class="body md">{{.Body}}</div>
+  </article>
+</li>{{end}}
+
+{{define "messages"}}{{range .}}{{template "message" .}}{{end}}{{end}}

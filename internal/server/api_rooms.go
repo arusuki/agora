@@ -154,17 +154,26 @@ func logParams(r *http.Request) (post.LogQuery, error) {
 		out.N = v
 	}
 	if q.Has("after") {
-		a := q.Get("after")
-		var after int64
-		if a != "0" {
-			var err error
-			if after, err = post.ParseID(a); err != nil || strings.HasPrefix(a, "#") {
-				return out, post.Errorf(post.Invalid, "invalid after %q: want a message's id, or 0 for the room's first", a)
-			}
+		after, err := parseAfter(q.Get("after"))
+		if err != nil {
+			return out, err
 		}
 		out.After = &after
 	}
 	return out, nil
+}
+
+// parseAfter parses the parameter after: a message's id, or 0 for the
+// room's first.
+func parseAfter(a string) (int64, error) {
+	if a == "0" {
+		return 0, nil
+	}
+	after, err := post.ParseID(a)
+	if err != nil || strings.HasPrefix(a, "#") {
+		return 0, post.Errorf(post.Invalid, "invalid after %q: want a message's id, or 0 for the room's first", a)
+	}
+	return after, nil
 }
 
 func (s *server) apiMessages(w http.ResponseWriter, r *http.Request) {

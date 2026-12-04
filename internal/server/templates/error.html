@@ -19,6 +19,6 @@
     {{- end}}
   </section>
   {{- end}}
-  <p class="actions">{{with .Board}}<a class="btn" href="/b/{{.ID}}/">Back to {{.Title}}</a>{{else}}<a class="btn" href="/">See every board</a>{{end}}</p>
+  <p class="actions">{{with .Board}}<a class="btn" href="/b/{{.ID}}/">Back to {{.Title}}</a>{{else}}{{if eq .Nav "rooms"}}<a class="btn" href="/rooms">See every room</a>{{else}}<a class="btn" href="/">See every board</a>{{end}}{{end}}</p>
 </div>
 {{end}}

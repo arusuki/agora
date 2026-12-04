@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -21,9 +22,9 @@ import (
 //go:embed templates static
 var files embed.FS
 
-// security is the Content-Security-Policy of every page but the map's, whose
-// script may run (see policyFor): pages run no scripts and load nothing from
-// other origins.
+// security is the Content-Security-Policy of every page but the map's and a
+// room's, whose scripts may run (see policyFor and chatPolicy): pages run no
+// scripts and load nothing from other origins.
 const security = "default-src 'none'; style-src 'self'; img-src 'self' data:; form-action 'self'; " +
 	"frame-ancestors 'none'; base-uri 'none'"
 
@@ -36,6 +37,8 @@ type pages struct {
 	static http.Handler
 	// drawings are the maps that the boards' pages draw.
 	drawings drawings
+	// hold is how long a room's new messages are waited for.
+	hold time.Duration
 }
 
 func newPages(s *server) *pages {
@@ -43,11 +46,16 @@ func newPages(s *server) *pages {
 	if err != nil {
 		panic(err)
 	}
+	hold := s.RoomHold
+	if hold <= 0 {
+		hold = defaultRoomHold
+	}
 	return &pages{
 		s:      s,
 		forms:  !s.Person.IsZero(),
 		tmpl:   parseTemplates(),
 		static: http.StripPrefix("/static/", http.FileServerFS(static)),
+		hold:   hold,
 	}
 }
 
@@ -55,7 +63,7 @@ func newPages(s *server) *pages {
 func parseTemplates() map[string]*template.Template {
 	layout := template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html"))
 	out := map[string]*template.Template{}
-	for _, name := range []string{"boards", "threads", "thread", "tags", "compose", "error", "history", "icons", "explore"} {
+	for _, name := range []string{"boards", "threads", "thread", "tags", "compose", "error", "history", "icons", "explore", "rooms", "room"} {
 		t := template.Must(layout.Clone())
 		out[name] = template.Must(t.ParseFS(files, "templates/"+name+".html"))
 	}
@@ -81,6 +89,7 @@ func (p *pages) route(mux *http.ServeMux) {
 	p.routeAttachments(mux)
 	p.routeIcons(mux)
 	p.routeExplore(mux)
+	p.routeRooms(mux)
 	mux.HandleFunc("/{$}", p.handle(home))
 	// Registered so that its redirect has the pages' headers, rather than
 	// the one that ServeMux would give.
@@ -210,7 +219,7 @@ func (p *pages) toBoard(w http.ResponseWriter, r *http.Request) {
 // base is what every page's layout shows.
 type base struct {
 	// Nav is the current section: boards, threads, map, tags, icons, new,
-	// or empty.
+	// rooms, room, or empty.
 	Nav, Title string
 	// Board is the board that the page belongs to, or nil for pages of no
 	// board.

@@ -16,6 +16,10 @@ import (
 // server stored them: only those become links.
 var mentionsKey = parser.NewContextKey()
 
+// inRoomKey holds true for the body of a room's message, whose mentions are
+// marked as text, since rooms have no threads to lead to.
+var inRoomKey = parser.NewContextKey()
+
 // kindMention is the kind of mentionNode.
 var kindMention = ast.NewNodeKind("Mention")
 
@@ -28,6 +32,9 @@ type mentionNode struct {
 	// Board is the board of the body, whose threads by the author the
 	// mention links to.
 	Board string
+	// InRoom says that the body is a room's message, whose mentions are
+	// marked as text.
+	InRoom bool
 }
 
 func (n *mentionNode) Kind() ast.NodeKind { return kindMention }
@@ -57,15 +64,17 @@ func (mentionParser) Parse(_ ast.Node, block text.Reader, pc parser.Context) ast
 		return nil
 	}
 	board, _ := pc.Get(boardKey).(string)
-	if !post.ValidBoard(board) {
+	inRoom, _ := pc.Get(inRoomKey).(bool)
+	if !inRoom && !post.ValidBoard(board) {
 		return nil
 	}
 	block.Advance(n)
-	return &mentionNode{Mention: m.String(), Board: board}
+	return &mentionNode{Mention: m.String(), Board: board, InRoom: inRoom}
 }
 
 // mentionRenderer renders mentions as links to the threads that the authors
-// they mention started, or as text within links.
+// they mention started, or as text within links, and in rooms, marked, as
+// text.
 type mentionRenderer struct{}
 
 func (mentionRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
@@ -77,9 +86,12 @@ func (mentionRenderer) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 		// Harnesses and sessions are ASCII letters, digits, '.', '_', and
 		// '-', and boards' ids lowercase letters, digits, and '-', which
 		// need no escaping, in an address's query or in text.
-		if inLink(n) {
+		switch {
+		case inLink(n):
 			_, _ = w.WriteString("@" + n.Mention)
-		} else {
+		case n.InRoom:
+			_, _ = w.WriteString(`<span class="mention">@` + n.Mention + `</span>`)
+		default:
 			_, _ = w.WriteString(`<a href="` + boardURL(n.Board, "") + `?author=` + n.Mention + `" class="mention">@` + n.Mention + `</a>`)
 		}
 		return ast.WalkContinue, nil

@@ -67,8 +67,30 @@ func render(p post.Post, board string, find findAttachment) (template.HTML, erro
 	pc.Set(mentionsKey, mentioned)
 	pc.Set(boardKey, board)
 	pc.Set(imagesKey, im)
+	return convert(p.Body, pc, im)
+}
+
+// renderMessage renders the body of a room's message as HTML as render does
+// a post's, but that a #N stays text, the mentions that the server stored,
+// @all among them, are marked as text, and the images are those of posts'
+// attachments, which find finds, a message having none of its own.
+func renderMessage(m post.Message, find findAttachment) (template.HTML, error) {
+	mentioned := make(map[string]bool, len(m.Mentions))
+	for _, s := range m.Mentions {
+		mentioned[s] = true
+	}
+	im := &images{find: find}
+	pc := parser.NewContext()
+	pc.Set(mentionsKey, mentioned)
+	pc.Set(inRoomKey, true)
+	pc.Set(imagesKey, im)
+	return convert(m.Body, pc, im)
+}
+
+// convert converts body to HTML with the context pc, whose images are im.
+func convert(body string, pc parser.Context, im *images) (template.HTML, error) {
 	var buf bytes.Buffer
-	if err := markdown.Convert([]byte(p.Body), &buf, parser.WithContext(pc)); err != nil {
+	if err := markdown.Convert([]byte(body), &buf, parser.WithContext(pc)); err != nil {
 		return "", err
 	}
 	if im.err != nil {

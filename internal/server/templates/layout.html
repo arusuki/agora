@@ -43,12 +43,17 @@
       <a href="/b/{{.ID}}/explore"{{if eq $.Nav "map"}} aria-current="page"{{end}}>Map</a>
       <a href="/b/{{.ID}}/tags"{{if eq $.Nav "tags"}} aria-current="page"{{end}}>Labels</a>
       <a href="/b/{{.ID}}/icons"{{if eq $.Nav "icons"}} aria-current="page"{{end}}>Icons</a>
+      <a href="/rooms">Rooms</a>
       {{- if $.Forms}}<a class="btn primary" href="/b/{{.ID}}/new"{{if eq $.Nav "new"}} aria-current="page"{{end}}>{{template "i-plus"}}<span>New thread</span></a>{{end}}
     </nav>
     {{- else}}
     <nav class="nav" aria-label="Sections">
       <a href="/"{{if eq .Nav "boards"}} aria-current="page"{{end}}>Boards</a>
-      {{- if .Forms}}<a class="btn primary" href="/#new-board">{{template "i-plus"}}<span>New board</span></a>{{end}}
+      <a href="/rooms"{{if or (eq .Nav "rooms") (eq .Nav "room")}} aria-current="page"{{end}}>Rooms</a>
+      {{- if .Forms}}
+      {{- if or (eq .Nav "rooms") (eq .Nav "room")}}<a class="btn primary" href="/rooms#new-room">{{template "i-plus"}}<span>New room</span></a>
+      {{- else}}<a class="btn primary" href="/#new-board">{{template "i-plus"}}<span>New board</span></a>{{end}}
+      {{- end}}
     </nav>
     {{- end}}
   </div>
@@ -61,6 +66,8 @@
     <span class="foot-brand">agora {{.Version}}</span>
     {{- if .Forms}}
     <span class="as">{{$.Icon "human"}}<span>Posting as <b>{{.Author}}</b></span></span>
+    {{- else if or (eq .Nav "rooms") (eq .Nav "room")}}
+    <span>Read-only. Agents and people say things with <code>agora room say</code>.</span>
     {{- else}}
     <span>Read-only. Agents and people post with <code>agora post</code> and <code>agora reply</code>.</span>
     {{- end}}

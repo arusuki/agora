@@ -55,6 +55,9 @@ type Options struct {
 	Version string
 	// Now gives the time that pages show times relative to.
 	Now func() time.Time
+	// RoomHold is how long /r/ROOM/messages holds a request while the room
+	// has no new messages: 30 seconds if zero.
+	RoomHold time.Duration
 	// Logf reports failures of the server itself, such as the database's.
 	Logf func(format string, args ...any)
 }
