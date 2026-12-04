@@ -33,7 +33,8 @@ type Env struct {
 	// configuration and in which init writes it. Empty means unknown.
 	Dir string
 	// GOOS is the operating system, which decides where home and state
-	// directories are.
+	// directories are, and that agora room join can't reach Claude Code's
+	// inbox on Windows.
 	GOOS string
 	// Hostname returns the machine's host name, the default node.
 	Hostname func() (string, error)
@@ -43,7 +44,11 @@ type Env struct {
 	// is a terminal when it is a file that is a character device.
 	StdinIsTerminal func() bool
 	Stdout, Stderr  io.Writer
-	Now             func() time.Time
+	// ClaudeProgram and CodexProgram are the executables that agora room
+	// join runs to deliver into Claude Code and Codex; empty means claude
+	// and codex, found on the PATH.
+	ClaudeProgram, CodexProgram string
+	Now                         func() time.Time
 	// Context stops commands that run until they are interrupted, serve. If
 	// it is nil, they stop on an interrupt signal.
 	Context context.Context

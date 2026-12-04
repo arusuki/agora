@@ -30,32 +30,6 @@ func joinPause(failures int) time.Duration {
 	return min(time.Second<<min(failures-1, 6), time.Minute)
 }
 
-// delivery is how join delivers: the deliverer, the mode that it is, and,
-// when auto chose it, why.
-type delivery struct {
-	harness.Deliverer
-	mode, why string
-}
-
-// delivery chooses how join delivers, as --deliver says, printing to stdout.
-// It fails if the mode can't deliver at all. This is where the modes that
-// deliver into harnesses, and auto's choice of them, come in.
-func (c *ctx) delivery(stdout io.Writer) (delivery, error) {
-	switch c.o.deliver {
-	case "print":
-		if c.o.set["session"] || c.o.set["resume"] {
-			return delivery{}, usagef("--session and --resume aren't for --deliver print, which delivers to standard output")
-		}
-		return delivery{Deliverer: harness.Print{W: stdout}, mode: "print"}, nil
-	case "auto":
-		return delivery{Deliverer: harness.Print{W: stdout}, mode: "print",
-			why: "delivery into Claude Code and Codex comes with a later version of agora"}, nil
-	case "claude-code", "codex":
-		return delivery{}, fmt.Errorf("--deliver %s comes with a later version of agora: --deliver print writes the messages to standard output", c.o.deliver)
-	}
-	return delivery{}, usagef("invalid --deliver %q: want auto, print, claude-code, or codex", c.o.deliver)
-}
-
 // stdinIsTerminal reports whether standard input is a terminal.
 func (c *ctx) stdinIsTerminal() bool {
 	if c.env.StdinIsTerminal != nil {
@@ -210,6 +184,9 @@ func (j *joiner) run(ctx context.Context) error {
 			continue
 		case lost(err):
 			return fmt.Errorf("stopped delivering to %s in room %s: %w", j.member, j.room, err)
+		case errors.Is(err, harness.ErrNamedPipe):
+			// Trying again won't make the pipe a socket.
+			return fmt.Errorf("stopped delivering to %s in room %s: %w; --deliver print writes the messages to standard output instead", j.member, j.room, err)
 		}
 		failures++
 		pause := j.pause(failures)

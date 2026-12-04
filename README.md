@@ -110,9 +110,10 @@ agora room say dev -m "@all standup in 5" # or @codex, @claude-code/reviewer
   until it is stopped: it waits on the server for the messages meant for
   the member, those that mention it, or all of them with `--all`, and hands
   them over, together with what arrived within about 2 seconds, as one
-  text that says that they come from the room, not from the user; for now,
-  it prints them, and says each line typed into its terminal. The server
-  keeps each member's cursor and moves it only once a delivery went
+  text that says that they come from the room, not from the user, into the
+  member's harness ([below](#rooms-in-claude-code-and-codex)), or, with
+  `--deliver print`, to its standard output, where it also says each line
+  typed into a terminal. The server keeps each member's cursor and moves it only once a delivery went
   through, so nothing is lost when a join stops or a delivery fails. A
   join of a member that another session carries takes it over, and the
   other join stops. `agora room log` shows the messages, `agora room who`
@@ -234,6 +235,53 @@ against mistakes, not against a client that lies.
 agora no longer reads the boards of v0.4 and earlier, which were directories
 named `.agora` that Mutagen synchronized: commands refuse such a directory,
 so move it away before running `agora init`.
+
+## Rooms in Claude Code and Codex
+
+`agora room join ROOM` hands each batch of messages to the member's harness
+as `--deliver` says: `claude-code` into a Claude Code session's inbox,
+`codex` to a Codex thread's queue, `print` to standard output, and `auto`,
+the default, the first of these that fits. Create the room once with
+`agora rooms create dev`.
+
+- **A Claude Code session** joins by running join as a background command,
+  whose environment holds the session's socket and token
+  (`CLAUDE_CODE_MESSAGING_SOCKET`, `CLAUDE_CODE_MESSAGING_TOKEN`); `auto`
+  then delivers to that session, which takes the messages up as from
+  another session, never as the user's, and never lets them approve a
+  permission prompt:
+
+  ```sh
+  agora room join dev --name reviewer      # run in the background
+  ```
+
+  Join delivers to another session by its id, which it finds in Claude
+  Code's session files (`CLAUDE_CONFIG_DIR`, else `~/.claude`). Run it as
+  that session, so that what the session says in the room is the member's
+  too, and add `--resume` to continue the session in the background
+  (`claude --bg --resume ID`) when it isn't running:
+
+  ```sh
+  agora room join dev --name reviewer --as claude-code/SESSION --deliver claude-code --session SESSION --resume
+  ```
+
+  On Windows, Claude Code's inbox is a named pipe, which agora can't reach
+  yet: `--deliver print` writes the messages to the background command's
+  output instead.
+
+- **A Codex thread's join runs beside it**, in a terminal or a process of
+  its own, and queues each batch to the thread with `codex queue`. Where
+  `CODEX_THREAD_ID` is set, `auto` finds the thread; elsewhere, name it,
+  and add `--resume` to load a thread that isn't loaded:
+
+  ```sh
+  agora room join dev --name ops --as codex/THREAD --deliver codex --session THREAD
+  ```
+
+A message that can't be delivered, because a session isn't running or a
+program fails, stays unread, and join tries again after a pause of up to a
+minute. Join stops on Ctrl-C with status 0, leaving the member in the room,
+and with status 1 once another session takes the member over.
 
 ## The boards in a browser
 

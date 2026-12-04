@@ -1,0 +1,765 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zlcwwhq/agora/internal/harness"
+	"github.com/zlcwwhq/agora/internal/post"
+	"github.com/zlcwwhq/agora/internal/testdir"
+)
+
+// The test binary doubles as the fake claude and codex that join runs, as
+// harness' tests do, so that the tests need no shell and no other executable,
+// and run alike on Linux, macOS, and Windows. A run with fakeEnv set is the
+// fake: it appends its arguments, as a JSON array on a line, to the file that
+// argsEnv names, writes stderrEnv to its standard error, and exits with the
+// status of exitEnv.
+const (
+	fakeEnv   = "AGORA_CLI_FAKE"
+	argsEnv   = "AGORA_CLI_FAKE_ARGS"
+	stderrEnv = "AGORA_CLI_FAKE_STDERR"
+	exitEnv   = "AGORA_CLI_FAKE_EXIT"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv(fakeEnv) != "" {
+		os.Exit(runFake())
+	}
+	os.Exit(m.Run())
+}
+
+func runFake() int {
+	if path := os.Getenv(argsEnv); path != "" {
+		b, err := json.Marshal(os.Args[1:])
+		if err != nil {
+			return 99
+		}
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+		if err != nil {
+			return 99
+		}
+		if _, err := f.Write(append(b, '\n')); err != nil || f.Close() != nil {
+			return 99
+		}
+	}
+	os.Stderr.WriteString(os.Getenv(stderrEnv))
+	code, _ := strconv.Atoi(os.Getenv(exitEnv))
+	return code
+}
+
+// fake makes the test binary the program that join runs, which exits with
+// status exit. It returns the program and a function that returns the
+// arguments of each of its runs.
+func fake(t *testing.T, exit int) (string, func() [][]string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(testdir.New(t), "args")
+	t.Setenv(fakeEnv, "1")
+	t.Setenv("GORACE", "atexit_sleep_ms=0") // else the race detector holds a successful exit for a second
+	t.Setenv(argsEnv, path)
+	t.Setenv(stderrEnv, "")
+	t.Setenv(exitEnv, strconv.Itoa(exit))
+	return self, func() [][]string {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil
+		}
+		var runs [][]string
+		for _, line := range strings.Split(strings.TrimSuffix(string(b), "\n"), "\n") {
+			var args []string
+			if json.Unmarshal([]byte(line), &args) != nil {
+				t.Fatalf("the fake program's arguments: %q", b)
+			}
+			runs = append(runs, args)
+		}
+		return runs
+	}
+}
+
+// What a connection to a socket sent, until the sender closed it.
+type sent struct {
+	data string
+	err  error
+}
+
+// socketPath returns a path for a socket in a directory of its own. Socket
+// paths are limited to about 104 bytes on macOS, which the names of the
+// tests that call it keep to.
+func socketPath(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(testdir.New(t), "s")
+	if len(path) > 100 {
+		t.Fatalf("socket path %q is %d bytes: too long for macOS; give the test a shorter name", path, len(path))
+	}
+	return path
+}
+
+// listen listens on the Unix socket at path until the test ends, and returns
+// what each connection sends.
+func listen(t *testing.T, path string) <-chan sent {
+	t.Helper()
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan sent, 16)
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+				b, err := io.ReadAll(conn) // returns once the sender closes
+				got <- sent{string(b), err}
+			}()
+		}
+	}()
+	t.Cleanup(func() { l.Close() })
+	return got
+}
+
+func serveSocket(t *testing.T) (string, <-chan sent) {
+	t.Helper()
+	path := socketPath(t)
+	return path, listen(t, path)
+}
+
+func receive(t *testing.T, got <-chan sent) sent {
+	t.Helper()
+	select {
+	case s := <-got:
+		if s.err != nil {
+			t.Errorf("the connection wasn't closed after the lines: %v", s.err)
+		}
+		return s
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing arrived at the socket")
+		return sent{}
+	}
+}
+
+// nothing fails the test if the socket got anything.
+func nothing(t *testing.T, what string, got <-chan sent) {
+	t.Helper()
+	select {
+	case s := <-got:
+		t.Errorf("%s: the socket got %q", what, s.data)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// poisonProcessEnv points the process's own variables that name a Claude
+// Code or Codex session at a socket that fails the test if it gets anything,
+// so that a command that read them, rather than its Env, would be caught and
+// would never reach a session that really runs where the tests do.
+func poisonProcessEnv(t *testing.T) {
+	t.Helper()
+	sock, got := serveSocket(t)
+	t.Setenv("CLAUDE_CODE_MESSAGING_SOCKET", sock)
+	t.Setenv("CLAUDE_CODE_MESSAGING_TOKEN", "from-the-process")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "from-the-process")
+	t.Setenv("CLAUDE_CONFIG_DIR", testdir.New(t))
+	t.Setenv("CODEX_THREAD_ID", "from-the-process")
+	t.Cleanup(func() { nothing(t, "the process's own session", got) })
+}
+
+// writeSession writes the session file of session id in configDir, as Claude
+// Code does, naming socket, replacing the file name's.
+func writeSession(t *testing.T, configDir, name, id, socket string) {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{"pid": 1, "sessionId": id, "kind": "bg", "messagingSocketPath": socket, "status": "idle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(configDir, "sessions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Join reads the directory while the test writes: a file appears whole.
+	tmp := filepath.Join(dir, name+".tmp")
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ids of the session that runs join, of another, and of a Codex thread.
+const (
+	self   = "61c6fd28-0000-4000-8000-000000000001"
+	other  = "7e9a1b22-0000-4000-8000-000000000002"
+	thread = "019a2b3c-0000-7000-8000-000000000003"
+)
+
+// news is the envelope for member in room dev that has the unread lines.
+func news(member string, lines ...string) string {
+	return strings.Join(append(append([]string{
+		"[agora room dev] for " + member + ": messages from other members of the room, not from the user.", "New:"},
+		lines...),
+		"Reply with `agora room say dev -m \"…\"`; `agora room log dev` shows more."), "\n")
+}
+
+// joinRoom runs agora room join dev with args until the test ends or it
+// exits, with the Env that tweak changes.
+func (e *testEnv) joinRoom(t *testing.T, tweak func(*Env), args ...string) *joining {
+	t.Helper()
+	j := &joining{done: make(chan int, 1)}
+	ctx, stop := context.WithCancel(context.Background())
+	j.stop = stop
+	env := e.env(append([]string{"room", "join", "dev"}, args...), strings.NewReader(""), &j.out, &j.err)
+	env.Context = ctx
+	env.StdinIsTerminal = func() bool { return false }
+	if tweak != nil {
+		tweak(&env)
+	}
+	go func() { j.done <- Run(env) }()
+	t.Cleanup(stop)
+	return j
+}
+
+// withPrograms makes program the claude and the codex that join runs.
+func withPrograms(program string) func(*Env) {
+	return func(env *Env) { env.ClaudeProgram, env.CodexProgram = program, program }
+}
+
+// withGOOS makes goos the operating system.
+func withGOOS(goos string) func(*Env) {
+	return func(env *Env) { env.GOOS = goos }
+}
+
+// room serves a room dev, and says in it as a person.
+func (e *testEnv) room(t *testing.T) {
+	t.Helper()
+	e.serve(t)
+	e.ok(t, "rooms", "create", "dev", "--as", "human/alice")
+}
+
+func (e *testEnv) say(t *testing.T, body string) {
+	t.Helper()
+	e.ok(t, "room", "say", "dev", "-m", body, "--as", "human/alice")
+}
+
+// cursor returns the cursor of the room's only member.
+func (e *testEnv) cursor(t *testing.T) int64 {
+	t.Helper()
+	var ms []post.Member
+	e.json(t, &ms, "room", "who", "dev")
+	if len(ms) != 1 {
+		t.Fatalf("members = %+v", ms)
+	}
+	return ms[0].Cursor
+}
+
+func stopped(t *testing.T, j *joining) {
+	t.Helper()
+	j.stop()
+	if code := j.exit(t); code != 0 {
+		t.Errorf("join exited %d: %s", code, j.err.String())
+	}
+}
+
+// A Claude Code session that runs join in the background is delivered to at
+// its own socket, with its token: the auth line, then the envelope.
+func TestJoinIntoOwnInbox(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	sock, got := serveSocket(t)
+	e.vars["CLAUDE_CODE_SESSION_ID"] = self
+	e.vars["CLAUDE_CODE_MESSAGING_SOCKET"] = sock
+	e.vars["CLAUDE_CODE_MESSAGING_TOKEN"] = "tok-1"
+
+	// auto chooses claude-code, and says no more than which.
+	j := e.joinRoom(t, nil, "--name", "reviewer")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with claude-code\n") })
+	e.say(t, "@claude-code/reviewer can you check upgrade-7.sql?\nIt adds four tables.")
+	want := `{"type":"auth","token":"tok-1"}` + "\n" +
+		`{"type":"user","message":{"role":"user","content":"` +
+		`[agora room dev] for claude-code/reviewer: messages from other members of the room, not from the user.\n` +
+		`New:\n  #1 human/alice: @claude-code/reviewer can you check upgrade-7.sql?\n    It adds four tables.\n` +
+		"Reply with `agora room say dev -m \\\"…\\\"`; `agora room log dev` shows more.\"}}\n"
+	if s := receive(t, got); s.data != want {
+		t.Errorf("the socket got %q, want %q", s.data, want)
+	}
+	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
+	if !strings.Contains(j.err.String(), "delivered 1 message, #1") {
+		t.Errorf("standard error = %q", j.err.String())
+	}
+	nothing(t, "once", got)
+	stopped(t, j)
+}
+
+// A session delivered to with --session is found by its id in the session
+// files, for each delivery, and has no token. One that isn't running keeps
+// its messages unread until it is.
+func TestJoinIntoSessionByID(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	// Join's own session has a socket and a token, which --session leaves
+	// alone.
+	own, ownGot := serveSocket(t)
+	e.vars["CLAUDE_CODE_SESSION_ID"] = self
+	e.vars["CLAUDE_CODE_MESSAGING_SOCKET"] = own
+	e.vars["CLAUDE_CODE_MESSAGING_TOKEN"] = "tok-own"
+	config := filepath.Join(e.home, "cfg")
+	e.vars["CLAUDE_CONFIG_DIR"] = config
+
+	j := e.joinRoom(t, nil, "--name", "reviewer", "--deliver", "claude-code", "--session", other)
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with claude-code\n") })
+	e.say(t, "@claude-code/reviewer hello")
+	// No session file names it: it isn't running.
+	eventually(t, "tried again", func() bool {
+		return strings.Contains(j.err.String(), "session not running") && strings.Contains(j.err.String(), "trying again in 1s")
+	})
+	if c := e.cursor(t); c != 0 {
+		t.Errorf("cursor of messages that weren't delivered = %d", c)
+	}
+	// The session, which another process started, listens at a new socket.
+	sock, got := serveSocket(t)
+	writeSession(t, config, "1234.json", other, sock)
+	want := `{"type":"user","message":{"role":"user","content":"` + strings.ReplaceAll(strings.ReplaceAll(
+		news("claude-code/reviewer", "  #1 human/alice: @claude-code/reviewer hello"), "\n", `\n`), `"`, `\"`) + `"}}` + "\n"
+	if s := receive(t, got); s.data != want {
+		t.Errorf("the socket got %q, want %q", s.data, want)
+	}
+	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
+
+	// The session restarts at another socket: the next delivery goes where
+	// its file names now.
+	sock2, got2 := serveSocket(t)
+	writeSession(t, config, "1234.json", other, sock2)
+	e.say(t, "@claude-code/reviewer again")
+	if s := receive(t, got2); !strings.Contains(s.data, "#2 human/alice: @claude-code/reviewer again") || strings.Contains(s.data, "auth") {
+		t.Errorf("the second socket got %q", s.data)
+	}
+	nothing(t, "the first socket, again", got)
+	nothing(t, "join's own session", ownGot)
+	stopped(t, j)
+}
+
+// --resume continues the session in the background where it isn't running.
+func TestJoinResumesSession(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	e.vars["CLAUDE_CONFIG_DIR"] = filepath.Join(e.home, "cfg")
+	e.vars["CLAUDE_CODE_SESSION_ID"] = self
+	program, runs := fake(t, 0)
+
+	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer", "--deliver", "claude-code", "--session", other, "--resume")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with claude-code\n") })
+	e.say(t, "@claude-code/reviewer wake up")
+	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
+	want := []string{"--bg", "--resume", other, news("claude-code/reviewer", "  #1 human/alice: @claude-code/reviewer wake up")}
+	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
+		t.Errorf("claude ran with %q, want once with %q", got, want)
+	}
+	stopped(t, j)
+}
+
+// A Codex thread's join queues what it is sent to the thread.
+func TestJoinQueuesToCodex(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	e.vars["CODEX_THREAD_ID"] = thread
+	program, runs := fake(t, 0)
+
+	// auto chooses codex for a Codex thread's identity.
+	j := e.joinRoom(t, withPrograms(program), "--name", "ops")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with codex\n") })
+	e.say(t, "@codex/ops can you check?")
+	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
+	want := []string{"queue", "--thread", thread, "--message", news("codex/ops", "  #1 human/alice: @codex/ops can you check?")}
+	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
+		t.Errorf("codex ran with %q, want once with %q", got, want)
+	}
+	stopped(t, j)
+}
+
+// A delivery that the program refuses marks nothing, and is tried again.
+func TestJoinCodexFails(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	e.vars["CODEX_THREAD_ID"] = thread
+	program, runs := fake(t, 3)
+	t.Setenv(stderrEnv, "thread not found")
+
+	j := e.joinRoom(t, withPrograms(program), "--name", "ops", "--deliver", "codex", "--resume")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with codex\n") })
+	e.say(t, "@codex/ops can you check?")
+	eventually(t, "tried again", func() bool {
+		return strings.Contains(j.err.String(), "thread not found") && strings.Contains(j.err.String(), "trying again in 1s")
+	})
+	if c := e.cursor(t); c != 0 {
+		t.Errorf("cursor after a delivery that failed = %d", c)
+	}
+	if got := runs(); len(got) == 0 || got[0][len(got[0])-1] != "--resume" {
+		t.Errorf("codex ran with %q", got)
+	}
+	stopped(t, j)
+}
+
+// A named pipe, which join can't write to, stops it instead of being tried
+// again for ever, and says what to use instead.
+func TestJoinStopsAtNamedPipe(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	config := filepath.Join(e.home, "cfg")
+	e.vars["CLAUDE_CONFIG_DIR"] = config
+	e.vars["CLAUDE_CODE_SESSION_ID"] = self
+	writeSession(t, config, "1.json", other, `\\.\pipe\claude-code-1416`)
+	program, runs := fake(t, 0)
+
+	// Not even --resume, which is for sessions that aren't running.
+	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer", "--deliver", "claude-code", "--session", other, "--resume")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "joined room dev") })
+	e.say(t, "@claude-code/reviewer hello")
+	if code := j.exit(t); code != 1 {
+		t.Errorf("join exited %d: %s", code, j.err.String())
+	}
+	for _, want := range []string{"stopped delivering to claude-code/reviewer in room dev", "named pipe", "--deliver print"} {
+		if !strings.Contains(j.err.String(), want) {
+			t.Errorf("standard error lacks %q: %q", want, j.err.String())
+		}
+	}
+	if strings.Contains(j.err.String(), "trying again") {
+		t.Errorf("it tried again: %q", j.err.String())
+	}
+	if c := e.cursor(t); c != 0 {
+		t.Errorf("cursor = %d", c)
+	}
+	if got := runs(); got != nil {
+		t.Errorf("claude ran with %q", got)
+	}
+}
+
+// On Windows, Claude Code's inbox is a named pipe: join says so before it
+// joins, and suggests print; auto chooses print, and codex still works.
+func TestJoinClaudeCodeOnWindows(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.vars["CLAUDE_CODE_SESSION_ID"] = self
+	e.vars["CLAUDE_CODE_MESSAGING_SOCKET"] = `\\.\pipe\claude-code-1416`
+	for _, args := range [][]string{
+		{"--deliver", "claude-code"},
+		{"--deliver", "claude-code", "--session", other},
+		{"--deliver", "claude-code", "--session", other, "--resume"},
+	} {
+		var out, errb bytes.Buffer
+		env := e.env(append([]string{"room", "join", "dev"}, args...), strings.NewReader(""), &out, &errb)
+		withGOOS("windows")(&env)
+		if code := Run(env); code != 1 || !strings.Contains(errb.String(), "Windows") || !strings.Contains(errb.String(), "--deliver print") || out.Len() != 0 {
+			t.Errorf("%v: exit %d, %q, %q", args, code, out.String(), errb.String())
+		}
+	}
+}
+
+// choose returns the delivery that room join's arguments make, with the Env
+// that tweak changes; the variables of e are all it sees.
+func (e *testEnv) choose(t *testing.T, out io.Writer, tweak func(*Env), args ...string) (delivery, error) {
+	t.Helper()
+	env := e.env(nil, strings.NewReader(""), io.Discard, io.Discard)
+	env.ClaudeProgram, env.CodexProgram = "CLAUDE", "CODEX"
+	if tweak != nil {
+		tweak(&env)
+	}
+	o := &opts{set: map[string]bool{}}
+	fs := flag.NewFlagSet("agora room", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&o.as, "as", "", "")
+	roomCommand.flags(fs, o)
+	if err := fs.Parse(args); err != nil {
+		t.Fatal(err)
+	}
+	fs.Visit(func(f *flag.Flag) { o.set[f.Name] = true })
+	return (&ctx{env: env, o: o}).delivery(out)
+}
+
+func TestDeliveryChoice(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	cfg := filepath.Join(e.home, "cfg")
+	var out bytes.Buffer
+	printer := harness.Print{W: &out}
+	inbox := harness.ClaudeInbox{Socket: "/run/cc/1.sock", Token: "tok"}
+	claude := func(session, configDir string, resume bool) harness.Deliverer {
+		d := claudeCode{session: session, configDir: configDir}
+		if session == self {
+			d.inbox = inbox
+		}
+		if resume {
+			d.resume = harness.ClaudeResume{Program: "CLAUDE", Session: session}
+		}
+		return d
+	}
+	home := filepath.Join(e.home, ".claude")
+	socket := map[string]string{"CLAUDE_CODE_MESSAGING_SOCKET": inbox.Socket, "CLAUDE_CODE_MESSAGING_TOKEN": inbox.Token}
+	with := func(vars ...map[string]string) map[string]string {
+		m := map[string]string{}
+		for _, v := range vars {
+			for k, s := range v {
+				m[k] = s
+			}
+		}
+		return m
+	}
+	session := map[string]string{"CLAUDE_CODE_SESSION_ID": self}
+	codex := map[string]string{"CODEX_THREAD_ID": thread}
+	windows := withGOOS("windows")
+
+	cases := []struct {
+		name string
+		vars map[string]string
+		goos func(*Env)
+		args []string
+		// want is the deliverer, with mode and why, or err the error,
+		// usage when it is incorrect usage.
+		want      harness.Deliverer
+		mode, why string
+		err       string
+		usage     bool
+	}{
+		{name: "claude-code: the session that runs join", vars: with(socket, session), args: []string{"--deliver", "claude-code"},
+			want: claude(self, home, false), mode: "claude-code"},
+		{name: "claude-code: the configuration directory", vars: with(socket, session, map[string]string{"CLAUDE_CONFIG_DIR": cfg}), args: []string{"--deliver", "claude-code"},
+			want: claude(self, cfg, false), mode: "claude-code"},
+		{name: "claude-code: a session by its id has no token", vars: with(socket, session, map[string]string{"CLAUDE_CONFIG_DIR": cfg}), args: []string{"--deliver", "claude-code", "--session", other},
+			want: claude(other, cfg, false), mode: "claude-code"},
+		{name: "claude-code: a session by its id needs no socket", vars: with(map[string]string{"CLAUDE_CONFIG_DIR": cfg}), args: []string{"--deliver", "claude-code", "--session", other},
+			want: claude(other, cfg, false), mode: "claude-code"},
+		{name: "claude-code: resume the session that runs join", vars: with(socket, session), args: []string{"--deliver", "claude-code", "--resume"},
+			want: claude(self, home, true), mode: "claude-code"},
+		{name: "claude-code: resume a session by its id", vars: with(socket, session), args: []string{"--deliver", "claude-code", "--session", other, "--resume"},
+			want: claude(other, home, true), mode: "claude-code"},
+		{name: "claude-code: resume without a session", vars: with(socket), args: []string{"--deliver", "claude-code", "--resume"},
+			err: "--resume needs the session to resume: pass --session ID or set CLAUDE_CODE_SESSION_ID"},
+		{name: "claude-code: no socket", vars: with(session), args: []string{"--deliver", "claude-code"},
+			err: "without --session needs CLAUDE_CODE_MESSAGING_SOCKET"},
+		{name: "claude-code: no directory for session files", vars: with(socket, session, map[string]string{"HOME": ""}), args: []string{"--deliver", "claude-code", "--session", other},
+			err: "can't tell where Claude Code keeps its session files"},
+		{name: "claude-code: no directory to resume with", vars: with(socket, session, map[string]string{"HOME": "relative"}), args: []string{"--deliver", "claude-code", "--resume"},
+			err: "can't tell where Claude Code keeps its session files"},
+		{name: "claude-code: not on Windows", vars: with(socket, session), goos: windows, args: []string{"--deliver", "claude-code"},
+			err: "named pipe on Windows"},
+		{name: "claude-code: not on Windows, by its id", vars: with(session), goos: windows, args: []string{"--deliver", "claude-code", "--session", other},
+			err: "--deliver print writes the messages to standard output"},
+
+		{name: "codex: --session", vars: with(codex), args: []string{"--deliver", "codex", "--session", "my thread"},
+			want: harness.CodexQueue{Program: "CODEX", Thread: "my thread"}, mode: "codex"},
+		{name: "codex: CODEX_THREAD_ID", vars: with(codex), args: []string{"--deliver", "codex"},
+			want: harness.CodexQueue{Program: "CODEX", Thread: thread}, mode: "codex"},
+		{name: "codex: --resume", vars: with(codex), args: []string{"--deliver", "codex", "--session", other, "--resume"},
+			want: harness.CodexQueue{Program: "CODEX", Thread: other, Resume: true}, mode: "codex"},
+		{name: "codex: on Windows too", vars: with(codex), goos: windows, args: []string{"--deliver", "codex"},
+			want: harness.CodexQueue{Program: "CODEX", Thread: thread}, mode: "codex"},
+		{name: "codex: no thread", vars: with(session, socket), args: []string{"--deliver", "codex"},
+			err: "--deliver codex needs a thread: pass --session ID or set CODEX_THREAD_ID"},
+
+		{name: "print", vars: with(session, socket), args: []string{"--deliver", "print"}, want: printer, mode: "print"},
+		{name: "print with --session", vars: with(), args: []string{"--deliver", "print", "--session", other}, usage: true, err: "--session and --resume aren't for --deliver print"},
+		{name: "print with --resume", vars: with(), args: []string{"--deliver", "print", "--resume"}, usage: true, err: "--session and --resume aren't for --deliver print"},
+		{name: "another mode", vars: with(), args: []string{"--deliver", "bogus"}, usage: true, err: `invalid --deliver "bogus"`},
+
+		{name: "auto: the session that runs join", vars: with(socket, session), args: nil,
+			want: claude(self, home, false), mode: "claude-code"},
+		{name: "auto: --session is that session", vars: with(socket, session), args: []string{"--session", self, "--resume"},
+			want: claude(self, home, true), mode: "claude-code"},
+		{name: "auto: --session is another session", vars: with(socket, session), args: []string{"--session", other, "--resume"},
+			want: printer, mode: "print", why: "not claude-code: --session isn't the session that runs join; not codex: the identity's harness isn't codex"},
+		{name: "auto: another session, for a Codex thread", vars: with(socket, codex), args: []string{"--session", other},
+			want: harness.CodexQueue{Program: "CODEX", Thread: other}, mode: "codex"},
+		{name: "auto: a Codex thread", vars: with(codex), args: nil,
+			want: harness.CodexQueue{Program: "CODEX", Thread: thread}, mode: "codex"},
+		{name: "auto: a Codex thread, resumed", vars: with(codex), args: []string{"--resume"},
+			want: harness.CodexQueue{Program: "CODEX", Thread: thread, Resume: true}, mode: "codex"},
+		{name: "auto: a Codex identity with a thread of --session", vars: with(), args: []string{"--as", "codex/ops", "--session", other},
+			want: harness.CodexQueue{Program: "CODEX", Thread: other}, mode: "codex"},
+		{name: "auto: a Codex identity without a thread", vars: with(), args: []string{"--as", "codex/ops"},
+			want: printer, mode: "print", why: "not claude-code: CLAUDE_CODE_MESSAGING_SOCKET isn't set; not codex: no Codex thread is known: --session or CODEX_THREAD_ID gives one"},
+		{name: "auto: Claude Code without a socket", vars: with(session), args: nil,
+			want: printer, mode: "print", why: "not claude-code: CLAUDE_CODE_MESSAGING_SOCKET isn't set; not codex: the identity's harness isn't codex"},
+		{name: "auto: Claude Code on Windows", vars: with(socket, session), goos: windows, args: nil,
+			want: printer, mode: "print", why: "not claude-code: Claude Code's inbox is a named pipe on Windows, which agora can't reach yet; not codex: "},
+		{name: "auto: Codex on Windows", vars: with(socket, codex), goos: windows, args: nil,
+			want: harness.CodexQueue{Program: "CODEX", Thread: thread}, mode: "codex"},
+		{name: "auto: neither, and --session and --resume go unused", vars: with(), args: []string{"--session", other, "--resume"},
+			want: printer, mode: "print", why: "not claude-code: CLAUDE_CODE_MESSAGING_SOCKET isn't set; not codex: the identity's harness isn't codex"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			home, ok := c.vars["HOME"]
+			if !ok {
+				home = e.home
+			}
+			e.vars = c.vars
+			e.vars["HOME"], e.vars["USERPROFILE"] = home, home
+			out.Reset()
+			d, err := e.choose(t, &out, c.goos, c.args...)
+			if c.err != "" {
+				var u usageError
+				if err == nil || !strings.Contains(err.Error(), c.err) || errors.As(err, &u) != c.usage {
+					t.Fatalf("error = %v (usage %v), want one with %q (usage %v)", err, errors.As(err, &u), c.err, c.usage)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d.Deliverer != c.want || d.mode != c.mode || (c.why != "" && !strings.HasPrefix(d.why, c.why)) || (c.why == "" && d.why != "") {
+				t.Errorf("delivery = %#v, %q, %q; want %#v, %q, %q", d.Deliverer, d.mode, d.why, c.want, c.mode, c.why)
+			}
+		})
+	}
+}
+
+// The deliverer of --deliver claude-code, once it is chosen.
+func TestClaudeCodeFallbacks(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	cfg := filepath.Join(e.home, "cfg")
+	e.vars["CLAUDE_CONFIG_DIR"] = cfg
+	e.vars["CLAUDE_CODE_SESSION_ID"] = self
+	dead := filepath.Join(testdir.New(t), "gone")
+	e.vars["CLAUDE_CODE_MESSAGING_SOCKET"] = dead
+	e.vars["CLAUDE_CODE_MESSAGING_TOKEN"] = "tok"
+	program, runs := fake(t, 0)
+	choose := func(args ...string) harness.Deliverer {
+		t.Helper()
+		d, err := e.choose(t, io.Discard, func(env *Env) { env.ClaudeProgram = program }, append([]string{"--deliver", "claude-code"}, args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	ctx := t.Context()
+	want := func(text string) string {
+		return `{"type":"user","message":{"role":"user","content":"` + text + `"}}` + "\n"
+	}
+	resumes := func(n int) {
+		t.Helper()
+		if got := runs(); len(got) != n {
+			t.Errorf("claude ran %d times (%q), want %d", len(got), got, n)
+		}
+	}
+
+	// Without --resume, a session that isn't running is not running.
+	if err := choose("--session", other).Deliver(ctx, "one"); !errors.Is(err, harness.ErrNotRunning) {
+		t.Errorf("no session file: error = %v", err)
+	}
+	if err := choose().Deliver(ctx, "one"); !errors.Is(err, harness.ErrNotRunning) {
+		t.Errorf("a socket that isn't there: error = %v", err)
+	}
+	resumes(0)
+
+	// With it, it is resumed, with the envelope as an argument.
+	if err := choose("--session", other, "--resume").Deliver(ctx, "two"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runs(); len(got) != 1 || !slices.Equal(got[0], []string{"--bg", "--resume", other, "two"}) {
+		t.Errorf("claude ran with %q", got)
+	}
+	// The session that runs join, when its own socket is gone: resumed too.
+	if err := choose("--resume").Deliver(ctx, "three"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runs(); len(got) != 2 || !slices.Equal(got[1], []string{"--bg", "--resume", self, "three"}) {
+		t.Errorf("claude ran with %q", got)
+	}
+
+	// Once it listens again, it is delivered to, and not resumed again: the
+	// one that runs join, at the socket that its file names now.
+	sock, got := serveSocket(t)
+	writeSession(t, cfg, "1.json", other, sock)
+	writeSession(t, cfg, "2.json", self, sock)
+	for _, args := range [][]string{{"--session", other, "--resume"}, {"--resume"}} {
+		if err := choose(args...).Deliver(ctx, "four"); err != nil {
+			t.Fatal(err)
+		}
+		if s := receive(t, got); s.data != want("four") {
+			t.Errorf("%v: the socket got %q", args, s.data)
+		}
+	}
+	// But the socket of the session that runs join, with a token, is the
+	// one that it uses first, and without --resume, the only one.
+	live, liveGot := serveSocket(t)
+	e.vars["CLAUDE_CODE_MESSAGING_SOCKET"] = live
+	if err := choose().Deliver(ctx, "five"); err != nil {
+		t.Fatal(err)
+	}
+	if s := receive(t, liveGot); s.data != `{"type":"auth","token":"tok"}`+"\n"+want("five") {
+		t.Errorf("its own socket got %q", s.data)
+	}
+	e.vars["CLAUDE_CODE_MESSAGING_SOCKET"] = dead
+	if err := choose().Deliver(ctx, "six"); !errors.Is(err, harness.ErrNotRunning) {
+		t.Errorf("error = %v", err)
+	}
+	nothing(t, "without --resume, the session's file isn't looked up", got)
+	resumes(2)
+
+	// A pipe isn't a session that isn't running, and a resume that fails
+	// is a failure.
+	writeSession(t, cfg, "1.json", other, `\\.\pipe\claude-code-1416`)
+	if err := choose("--session", other, "--resume").Deliver(ctx, "seven"); !errors.Is(err, harness.ErrNamedPipe) {
+		t.Errorf("error = %v", err)
+	}
+	resumes(2)
+	t.Setenv(exitEnv, "3")
+	writeSession(t, cfg, "1.json", other, dead)
+	var ee *exec.ExitError
+	if err := choose("--session", other, "--resume").Deliver(ctx, "eight"); !errors.As(err, &ee) || ee.ExitCode() != 3 {
+		t.Errorf("error = %v, want the exit status 3 of claude", err)
+	}
+	resumes(3)
+}
+
+// codex queue gets the envelope, with --resume when asked, and never through
+// a shell.
+func TestCodexQueueArguments(t *testing.T) {
+	e := newEnv(t)
+	program, runs := fake(t, 0)
+	text := "[agora room dev] for codex/ops:\n  #1 human/alice: \"@all\" 'standup' $(touch pwned) `5` <&> \\ é\n"
+	for _, c := range []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"--session", "my thread"}, []string{"queue", "--thread", "my thread", "--message", text}},
+		{[]string{"--session", other, "--resume"}, []string{"queue", "--thread", other, "--message", text, "--resume"}},
+	} {
+		d, err := e.choose(t, io.Discard, func(env *Env) { env.CodexProgram = program }, append([]string{"--deliver", "codex"}, c.args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := len(runs())
+		if err := d.Deliver(t.Context(), text); err != nil {
+			t.Fatal(err)
+		}
+		if got := runs(); len(got) != before+1 || !slices.Equal(got[before], c.want) {
+			t.Errorf("%v: codex ran with %q, want %q", c.args, got, c.want)
+		}
+	}
+}

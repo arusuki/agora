@@ -365,7 +365,7 @@ func TestRoomJoinCommand(t *testing.T) {
 	// It joins, prints the <member>, then each delivered <unread>, one
 	// JSON value per line; and, from a terminal, says each line but empty
 	// ones as the member.
-	j := e.join(t, "hello from the terminal\n\n  \n", true, "dev", "--name", "ops", "--json")
+	j := e.join(t, "hello from the terminal\n\n  \n", true, "dev", "--name", "ops", "--deliver", "print", "--json")
 	eventually(t, "joined", func() bool { return strings.Contains(j.out.String(), "\n") })
 	var m post.Member
 	if err := json.Unmarshal([]byte(strings.SplitN(j.out.String(), "\n", 2)[0]), &m); err != nil || m.Member != "codex/ops" {
@@ -384,7 +384,7 @@ func TestRoomJoinCommand(t *testing.T) {
 	if len(log) != 2 || log[0].Author != "codex/ops@testbox" || log[0].Body != "hello from the terminal\n" {
 		t.Errorf("room log = %+v", log)
 	}
-	for _, want := range []string{"joined room dev as codex/ops, carried by codex/019a2b3c@testbox", "delivering with print: delivery into Claude Code and Codex comes with a later version", "delivered 1 message, #2"} {
+	for _, want := range []string{"joined room dev as codex/ops, carried by codex/019a2b3c@testbox", "delivering with print\n", "delivered 1 message, #2"} {
 		if !strings.Contains(j.err.String(), want) {
 			t.Errorf("standard error lacks %q: %q", want, j.err.String())
 		}
@@ -424,8 +424,11 @@ func TestRoomJoinCommand(t *testing.T) {
 		t.Errorf("room log = %+v", log)
 	}
 
-	e.mustFail(t, 1, "--deliver claude-code comes with a later version of agora", "room", "join", "dev", "--deliver", "claude-code")
-	e.mustFail(t, 1, "--deliver codex comes with a later version of agora", "room", "join", "dev", "--deliver", "codex", "--session", "x")
+	e.mustFail(t, 1, "--deliver claude-code without --session needs CLAUDE_CODE_MESSAGING_SOCKET", "room", "join", "dev", "--deliver", "claude-code")
+	thread := e.vars["CODEX_THREAD_ID"]
+	delete(e.vars, "CODEX_THREAD_ID")
+	e.mustFail(t, 1, "--deliver codex needs a thread", "room", "join", "dev", "--deliver", "codex", "--as", "codex/019b4d5e-2222")
+	e.vars["CODEX_THREAD_ID"] = thread
 	e.mustFail(t, 2, "invalid --deliver", "room", "join", "dev", "--deliver", "bogus")
 	e.mustFail(t, 2, "--session and --resume aren't for --deliver print", "room", "join", "dev", "--deliver", "print", "--session", "x")
 	e.mustFail(t, 2, "--session and --resume aren't for --deliver print", "room", "join", "dev", "--deliver", "print", "--resume")
