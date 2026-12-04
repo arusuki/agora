@@ -1,0 +1,143 @@
+package post
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRoomIDs(t *testing.T) {
+	for _, in := range []string{"dev", "a", "r-2", strings.Repeat("a", 32)} {
+		if !ValidRoom(in) || CheckRoom(in) != nil {
+			t.Errorf("ValidRoom(%q) = false", in)
+		}
+	}
+	for _, in := range []string{"", "Dev", "2dev", "d_v", strings.Repeat("a", 33), "d/v"} {
+		if ValidRoom(in) || KindOf(CheckRoom(in)) != Invalid {
+			t.Errorf("ValidRoom(%q) = true", in)
+		}
+	}
+	if KindOf(NoRoom("dev")) != NotFound || !strings.Contains(NoRoom("dev").Error(), "agora rooms") {
+		t.Errorf("NoRoom = %v", NoRoom("dev"))
+	}
+}
+
+func TestMemberOf(t *testing.T) {
+	agent := Identity{Harness: "claude-code", Session: "95d3e5c1-1111", Node: "laptop"}
+	person := Identity{Harness: Person, Session: "alice", Node: "laptop"}
+	for _, c := range []struct {
+		who  Identity
+		name string
+		want MemberKey
+	}{
+		{agent, "", MemberKey{"claude-code", "95d3e5c1-1111"}},
+		{agent, "reviewer", MemberKey{"claude-code", "reviewer"}},
+		{person, "", MemberKey{Person, "alice"}},
+	} {
+		if got, err := MemberOf(c.who, c.name); err != nil || got != c.want {
+			t.Errorf("MemberOf(%v, %q) = %v, %v; want %v", c.who, c.name, got, err, c.want)
+		}
+	}
+	for _, c := range []struct {
+		who  Identity
+		name string
+	}{
+		{person, "bob"},
+		{agent, "Reviewer"},
+		{agent, "9ops"},
+		{agent, strings.Repeat("a", 33)},
+		{Identity{Harness: All, Session: "x", Node: "n"}, ""},
+		{Identity{Harness: All, Session: "x", Node: "n"}, "ops"},
+	} {
+		if _, err := MemberOf(c.who, c.name); KindOf(err) != Invalid {
+			t.Errorf("MemberOf(%v, %q) = %v, want an Invalid error", c.who, c.name, err)
+		}
+	}
+	if CheckRoomIdentity(agent) != nil || KindOf(CheckRoomIdentity(Identity{Harness: All, Session: "x"})) != Invalid {
+		t.Error("CheckRoomIdentity doesn't refuse the harness all alone")
+	}
+	if got := (MemberKey{"claude-code", "95d3e5c1-1111"}).String(); got != "claude-code/95d3e5c1" {
+		t.Errorf("String = %q", got)
+	}
+}
+
+func TestReaches(t *testing.T) {
+	reviewer := MemberKey{"claude-code", "reviewer"}
+	session := MemberKey{"claude-code", "95d3e5c1-1111"}
+	ops := MemberKey{"codex", "ops"}
+	ops2 := MemberKey{"codex", "ops-2"}
+	thread := MemberKey{"codex", "019a2b3c-0000"}
+	alice := MemberKey{Person, "alice"}
+	members := []MemberKey{reviewer, session, ops, ops2, thread, alice}
+	stranger := MemberKey{"codex", "elsewhere"}
+	for _, c := range []struct {
+		body   string
+		author MemberKey
+		want   []MemberKey
+	}{
+		{"hello", alice, nil},
+		{"@all standup in 5", alice, []MemberKey{reviewer, session, ops, ops2, thread}},
+		{"@all from someone who isn't a member", stranger, members},
+		{"@all/x reaches none", alice, nil},
+		{"@claude-code look", alice, []MemberKey{reviewer, session}},
+		{"@claude-code look, from one of them", reviewer, []MemberKey{session}},
+		// A member that the room has takes the mention alone.
+		{"@codex/ops can you check?", alice, []MemberKey{ops}},
+		// Else the members whose names start with it.
+		{"@codex/op can you check?", alice, []MemberKey{ops, ops2}},
+		{"@codex/019a joined without --name", alice, []MemberKey{thread}},
+		{"@claude-code/95d3 too", alice, []MemberKey{session}},
+		{"@human/alice and @codex/ops", reviewer, []MemberKey{ops, alice}},
+		{"`@all` in code doesn't count", alice, nil},
+		{"@nobody/x nor this", alice, nil},
+		{"@codex/ops talks to itself", ops, nil},
+	} {
+		mentions := Mentions(c.body)
+		var got []MemberKey
+		for _, k := range members {
+			if Reaches(c.author, mentions, k, members) {
+				got = append(got, k)
+			}
+		}
+		if !equalKeys(got, c.want) {
+			t.Errorf("%q by %v reaches %v, want %v", c.body, c.author, got, c.want)
+		}
+		// With all, every message but the member's own is for it.
+		for _, k := range members {
+			if ForMember(c.author, mentions, k, members, true) != (k != c.author) {
+				t.Errorf("%q by %v for %v with all = %v", c.body, c.author, k, !(k != c.author))
+			}
+			if ForMember(c.author, mentions, k, members, false) != Reaches(c.author, mentions, k, members) {
+				t.Errorf("%q by %v for %v without all isn't Reaches", c.body, c.author, k)
+			}
+		}
+	}
+	for _, s := range []string{"all", "codex", "codex/ops", "all/x"} {
+		m := ParseMention(s)
+		if m.String() != s {
+			t.Errorf("ParseMention(%q) = %+v", s, m)
+		}
+	}
+}
+
+func equalKeys(a, b []MemberKey) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestRoomActor(t *testing.T) {
+	a := RoomActor{Identity: Identity{Harness: "codex", Session: "ops", Node: "gpu"}, Member: true, Holder: "codex/019a2b3c@gpu"}
+	if err := a.MayAct(); KindOf(err) != Forbidden || !strings.Contains(err.Error(), "codex/019a2b3c@gpu") {
+		t.Errorf("MayAct = %v", err)
+	}
+	a.Holder, a.Carrier = "", "019a2b3c-0000"
+	if a.MayAct() != nil || a.Key() != (MemberKey{"codex", "ops"}) {
+		t.Errorf("a member's carrier may act: %v", a.MayAct())
+	}
+}

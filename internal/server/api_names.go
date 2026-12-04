@@ -45,11 +45,13 @@ func (s *server) routeNameAPI(mux *http.ServeMux, b string) {
 // resolve reads what an API request says of itself beyond its identity,
 // Agora-Carrier and Agora-Model, for the store, and, for a request with an
 // identity on a board, resolves it, which renews the last activity of the
-// name that its session carries, and answers Agora-Displaced.
+// name that its session carries, and answers Agora-Displaced; requests to
+// rooms, resolveRoom does.
 func (s *server) resolve(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest, ok := strings.CutPrefix(r.URL.Path, "/api/boards/")
-		if !ok {
+		roomRest, inRooms := strings.CutPrefix(r.URL.Path, "/api/rooms")
+		if !ok && !inRooms {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -59,6 +61,15 @@ func (s *server) resolve(next http.Handler) http.Handler {
 			return
 		}
 		r = r.WithContext(post.WithVia(r.Context(), via))
+		if inRooms {
+			if roomRest == "" || strings.HasPrefix(roomRest, "/") {
+				if !s.resolveRoom(w, r, strings.TrimPrefix(roomRest, "/")) {
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
 		board, _, scoped := strings.Cut(rest, "/")
 		if h := r.Header.Get(AuthorHeader); h != "" && scoped && post.ValidBoard(board) {
 			if who, err := post.ParseHeader(h); err == nil {

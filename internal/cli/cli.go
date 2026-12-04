@@ -36,10 +36,14 @@ type Env struct {
 	// directories are.
 	GOOS string
 	// Hostname returns the machine's host name, the default node.
-	Hostname       func() (string, error)
-	Stdin          io.Reader
-	Stdout, Stderr io.Writer
-	Now            func() time.Time
+	Hostname func() (string, error)
+	Stdin    io.Reader
+	// StdinIsTerminal reports whether Stdin is a terminal, which agora
+	// room join --deliver print reads lines to say from. If it is nil, Stdin
+	// is a terminal when it is a file that is a character device.
+	StdinIsTerminal func() bool
+	Stdout, Stderr  io.Writer
+	Now             func() time.Time
 	// Context stops commands that run until they are interrupted, serve. If
 	// it is nil, they stop on an interrupt signal.
 	Context context.Context
@@ -99,6 +103,7 @@ type opts struct {
 	waitOpts
 	markOpts
 	exploreOpts
+	roomOpts
 }
 
 type stringList []string
@@ -195,6 +200,8 @@ var commands = []command{
 			fs.StringVar(&o.since, "since", "", "for a new reader, also posts created within `DURATION`, such as 90m or 2d")
 		}},
 	waitCommand,
+	roomsCommand,
+	roomCommand,
 	backupCommand,
 	{name: "serve", args: "[--addr HOST:PORT] [--db FILE] [--as human/NAME]", summary: "run the server of the boards: the API and the web pages", run: runServe,
 		flags: func(fs *flag.FlagSet, o *opts) {
@@ -364,8 +371,10 @@ type ctx struct {
 	buf    bytes.Buffer
 	cfg    *config.Config
 	// clients are the clients that the command made, whose answers may say
-	// that another session took this one's name.
+	// that another session took this one's name, or, in room, its member
+	// of room.
 	clients []*client.Client
+	room    string
 }
 
 func (c *ctx) home() string {
@@ -525,6 +534,11 @@ func (c *ctx) detected() (harness, session string) {
 // this session's name.
 func (c *ctx) warnDisplaced() {
 	for _, cl := range c.clients {
+		if cl.Displaced != "" && c.room != "" {
+			c.warnf("this identity no longer carries %s in room %s: another session took it; agora room who %s says which, and %s takes it back",
+				cl.Displaced, c.room, c.room, rejoin(c.room, cl.Displaced))
+			return
+		}
 		if cl.Displaced != "" {
 			c.warnf("this session no longer carries %s: another session took it; agora claim says which, and agora claim %s --take takes it back",
 				cl.Displaced, cl.Displaced[strings.Index(cl.Displaced, "/")+1:])

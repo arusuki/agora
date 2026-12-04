@@ -31,6 +31,13 @@ type Store struct {
 	// dir is the database's directory, where backups are made.
 	dir string
 	waits
+	// roomWaits wakes the requests that wait for rooms' messages, and
+	// presence keeps, in memory, which rooms' members are present.
+	roomWaits waits
+	presence  presence
+	// presenceNow, if set, gives the time that presence counts by, else
+	// the time now.
+	presenceNow func() time.Time
 }
 
 // Open opens the database at path, creating it and its schema if it doesn't

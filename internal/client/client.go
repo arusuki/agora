@@ -30,8 +30,9 @@ type Client struct {
 	// Who names another identity; Model the model that writes. Either may
 	// be empty.
 	Carrier, Model string
-	// Displaced is the name that another session took from this one, as
-	// an answer's Agora-Displaced last said, or empty.
+	// Displaced is the name that another session took from this one, or,
+	// for a room's requests, the member that another identity took from
+	// this one, as an answer's Agora-Displaced last said, or empty.
 	Displaced string
 	HTTP      *http.Client
 }

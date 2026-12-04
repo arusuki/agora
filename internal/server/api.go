@@ -36,6 +36,7 @@ func (s *server) routeAPI(mux *http.ServeMux) {
 	s.routeNameAPI(mux, b)
 	s.routeMarkAPI(mux, b)
 	s.routeExploreAPI(mux, b)
+	s.routeRoomAPI(mux)
 	// Known paths with other methods.
 	for path, allow := range map[string]string{
 		"/api/boards":             "GET, HEAD, POST",
@@ -403,19 +404,31 @@ func (s *server) apiUnread(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	ctx := r.Context()
-	if req.Wait > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		defer cancel()
-		if waits, ok := ctx.Value(waitsKey{}).(context.Context); ok {
-			defer context.AfterFunc(waits, cancel)()
-		}
-	}
+	ctx, done := held(r, req.Wait)
+	defer done()
 	u, err := s.Store.Unread(ctx, who, board, req)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, u)
+}
+
+// held returns the context of a request that waits for up to wait seconds,
+// which is done when the server shuts down, so that the request answers at
+// once, and what releases it.
+func held(r *http.Request, wait int64) (context.Context, func()) {
+	ctx := r.Context()
+	if wait <= 0 {
+		return ctx, func() {}
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := func() bool { return false }
+	if waits, ok := ctx.Value(waitsKey{}).(context.Context); ok {
+		stop = context.AfterFunc(waits, cancel)
+	}
+	return ctx, func() {
+		stop()
+		cancel()
+	}
 }
