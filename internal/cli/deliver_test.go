@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,13 +27,18 @@ import (
 // harness' tests do, so that the tests need no shell and no other executable,
 // and run alike on Linux, macOS, and Windows. A run with fakeEnv set is the
 // fake: it appends its arguments, as a JSON array on a line, to the file that
-// argsEnv names, writes stderrEnv to its standard error, and exits with the
-// status of exitEnv.
+// argsEnv names, writes stdoutEnv to its standard output and stderrEnv to its
+// standard error, and exits with the status of exitEnv. As claude agents, it
+// writes agentsEnv to its standard output, and exits with 0; as claude
+// respawn, it exits with the status of respawnExitEnv.
 const (
-	fakeEnv   = "AGORA_CLI_FAKE"
-	argsEnv   = "AGORA_CLI_FAKE_ARGS"
-	stderrEnv = "AGORA_CLI_FAKE_STDERR"
-	exitEnv   = "AGORA_CLI_FAKE_EXIT"
+	fakeEnv        = "AGORA_CLI_FAKE"
+	argsEnv        = "AGORA_CLI_FAKE_ARGS"
+	stdoutEnv      = "AGORA_CLI_FAKE_STDOUT"
+	stderrEnv      = "AGORA_CLI_FAKE_STDERR"
+	exitEnv        = "AGORA_CLI_FAKE_EXIT"
+	agentsEnv      = "AGORA_CLI_FAKE_AGENTS"
+	respawnExitEnv = "AGORA_CLI_FAKE_RESPAWN_EXIT"
 )
 
 func TestMain(m *testing.M) {
@@ -56,6 +62,17 @@ func runFake() int {
 			return 99
 		}
 	}
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "agents":
+			os.Stdout.WriteString(os.Getenv(agentsEnv))
+			return 0
+		case "respawn":
+			code, _ := strconv.Atoi(os.Getenv(respawnExitEnv))
+			return code
+		}
+	}
+	os.Stdout.WriteString(os.Getenv(stdoutEnv))
 	os.Stderr.WriteString(os.Getenv(stderrEnv))
 	code, _ := strconv.Atoi(os.Getenv(exitEnv))
 	return code
@@ -74,11 +91,16 @@ func fake(t *testing.T, exit int) (string, func() [][]string) {
 	t.Setenv(fakeEnv, "1")
 	t.Setenv("GORACE", "atexit_sleep_ms=0") // else the race detector holds a successful exit for a second
 	t.Setenv(argsEnv, path)
+	t.Setenv(stdoutEnv, "")
 	t.Setenv(stderrEnv, "")
 	t.Setenv(exitEnv, strconv.Itoa(exit))
+	t.Setenv(agentsEnv, "[]")
+	t.Setenv(respawnExitEnv, "0")
 	return self, func() [][]string {
 		b, err := os.ReadFile(path)
-		if err != nil {
+		// A run that is still writing its line hasn't run yet.
+		b = b[:bytes.LastIndexByte(b, '\n')+1]
+		if err != nil || len(b) == 0 {
 			return nil
 		}
 		var runs [][]string
@@ -187,7 +209,19 @@ func poisonProcessEnv(t *testing.T) {
 // Code does, naming socket, replacing the file name's.
 func writeSession(t *testing.T, configDir, name, id, socket string) {
 	t.Helper()
-	b, err := json.Marshal(map[string]any{"pid": 1, "sessionId": id, "kind": "bg", "messagingSocketPath": socket, "status": "idle"})
+	writeSessionFile(t, configDir, name, map[string]any{"pid": 1, "sessionId": id, "kind": "bg", "messagingSocketPath": socket, "status": "idle"})
+}
+
+// writeJob writes the session file of the background session id, whose short
+// id is job, as writeSession does.
+func writeJob(t *testing.T, configDir, name, id, job, socket string) {
+	t.Helper()
+	writeSessionFile(t, configDir, name, map[string]any{"pid": 1, "sessionId": id, "kind": "bg", "jobId": job, "messagingSocketPath": socket, "status": "idle"})
+}
+
+func writeSessionFile(t *testing.T, configDir, name string, file map[string]any) {
+	t.Helper()
+	b, err := json.Marshal(file)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,24 +393,57 @@ func TestJoinIntoSessionByID(t *testing.T) {
 	stopped(t, j)
 }
 
-// --resume continues the session in the background where it isn't running.
+// --resume continues a session that isn't running, and isn't a background
+// one, in the background, without a prompt, then delivers through the
+// socket that it listens at, as a message from another session.
 func TestJoinResumesSession(t *testing.T) {
 	poisonProcessEnv(t)
 	e := newEnv(t)
 	e.room(t)
-	e.vars["CLAUDE_CONFIG_DIR"] = filepath.Join(e.home, "cfg")
+	config := filepath.Join(e.home, "cfg")
+	e.vars["CLAUDE_CONFIG_DIR"] = config
 	e.vars["CLAUDE_CODE_SESSION_ID"] = self
 	program, runs := fake(t, 0)
+	t.Setenv(stdoutEnv, "backgrounded · 7e9a1b22 (idle — send a prompt to start)\n")
 
 	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer", "--deliver", "claude-code", "--session", other, "--resume")
 	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with claude-code\n") })
 	e.say(t, "@claude-code/reviewer wake up")
+	eventually(t, "resumed", func() bool { return len(runs()) == 2 })
+	want := [][]string{{"agents", "--json", "--all"}, {"--bg", "--resume", other}}
+	if got := runs(); !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("claude ran with %q, want %q", got, want)
+	}
+	// The session listens once claude has started it.
+	sock, got := serveSocket(t)
+	writeJob(t, config, "114422.json", other, "7e9a1b22", sock)
+	if s := receive(t, got); s.data != userLine(news("claude-code/reviewer", "  #1 human/alice: @claude-code/reviewer wake up")) {
+		t.Errorf("the socket got %q", s.data)
+	}
 	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
-	want := []string{"--bg", "--resume", other, news("claude-code/reviewer", "  #1 human/alice: @claude-code/reviewer wake up")}
-	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
-		t.Errorf("claude ran with %q, want once with %q", got, want)
+	if !strings.Contains(j.err.String(), "resumed it with claude --bg --resume") {
+		t.Errorf("standard error = %q", j.err.String())
+	}
+	// It runs, so the next message goes to its socket without claude.
+	e.say(t, "@claude-code/reviewer again")
+	if s := receive(t, got); !strings.Contains(s.data, "#2 human/alice: @claude-code/reviewer again") {
+		t.Errorf("the socket got %q", s.data)
+	}
+	if got := runs(); len(got) != 2 {
+		t.Errorf("claude ran again: %q", got)
 	}
 	stopped(t, j)
+}
+
+// userLine is the line that the inbox gets for text, without a token.
+func userLine(text string) string {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(text); err != nil {
+		panic(err)
+	}
+	return `{"type":"user","message":{"role":"user","content":` + strings.TrimSuffix(b.String(), "\n") + "}}\n"
 }
 
 // A Codex thread's join queues what it is sent to the thread.
@@ -513,7 +580,7 @@ func TestDeliveryChoice(t *testing.T) {
 			d.inbox = inbox
 		}
 		if resume {
-			d.resume = harness.ClaudeResume{Program: "CLAUDE", Session: session}
+			d.resume = &claudeResume{program: "CLAUDE", session: session, wait: time.Minute}
 		}
 		return d
 	}
@@ -630,7 +697,9 @@ func TestDeliveryChoice(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d.Deliverer != c.want || d.mode != c.mode || (c.why != "" && !strings.HasPrefix(d.why, c.why)) || (c.why == "" && d.why != "") {
+			// A deliverer that resumes keeps state, which is compared by
+			// what it holds.
+			if !reflect.DeepEqual(d.Deliverer, c.want) || d.mode != c.mode || (c.why != "" && !strings.HasPrefix(d.why, c.why)) || (c.why == "" && d.why != "") {
 				t.Errorf("delivery = %#v, %q, %q; want %#v, %q, %q", d.Deliverer, d.mode, d.why, c.want, c.mode, c.why)
 			}
 		})
@@ -650,7 +719,8 @@ func TestClaudeCodeFallbacks(t *testing.T) {
 	program, runs := fake(t, 0)
 	choose := func(args ...string) harness.Deliverer {
 		t.Helper()
-		d, err := e.choose(t, io.Discard, func(env *Env) { env.ClaudeProgram = program }, append([]string{"--deliver", "claude-code"}, args...)...)
+		d, err := e.choose(t, io.Discard, func(env *Env) { env.ClaudeProgram, env.ClaudeResumeWait = program, 200*time.Millisecond },
+			append([]string{"--deliver", "claude-code"}, args...)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -660,10 +730,20 @@ func TestClaudeCodeFallbacks(t *testing.T) {
 	want := func(text string) string {
 		return `{"type":"user","message":{"role":"user","content":"` + text + `"}}` + "\n"
 	}
+	// resumed returns the arguments of each claude --bg --resume.
+	resumed := func() [][]string {
+		var rs [][]string
+		for _, r := range runs() {
+			if r[0] == "--bg" {
+				rs = append(rs, r)
+			}
+		}
+		return rs
+	}
 	resumes := func(n int) {
 		t.Helper()
-		if got := runs(); len(got) != n {
-			t.Errorf("claude ran %d times (%q), want %d", len(got), got, n)
+		if got := resumed(); len(got) != n {
+			t.Errorf("claude --bg --resume ran %d times (%q), want %d", len(got), got, n)
 		}
 	}
 
@@ -676,18 +756,19 @@ func TestClaudeCodeFallbacks(t *testing.T) {
 	}
 	resumes(0)
 
-	// With it, it is resumed, with the envelope as an argument.
-	if err := choose("--session", other, "--resume").Deliver(ctx, "two"); err != nil {
-		t.Fatal(err)
+	// With it, it is resumed, without the envelope, which waits for a
+	// socket that, here, never comes: the session still isn't running.
+	if err := choose("--session", other, "--resume").Deliver(ctx, "two"); !errors.Is(err, harness.ErrNotRunning) {
+		t.Errorf("a resumed session that doesn't listen: error = %v", err)
 	}
-	if got := runs(); len(got) != 1 || !slices.Equal(got[0], []string{"--bg", "--resume", other, "two"}) {
+	if got := resumed(); len(got) != 1 || !slices.Equal(got[0], []string{"--bg", "--resume", other}) {
 		t.Errorf("claude ran with %q", got)
 	}
 	// The session that runs join, when its own socket is gone: resumed too.
-	if err := choose("--resume").Deliver(ctx, "three"); err != nil {
-		t.Fatal(err)
+	if err := choose("--resume").Deliver(ctx, "three"); !errors.Is(err, harness.ErrNotRunning) {
+		t.Errorf("error = %v", err)
 	}
-	if got := runs(); len(got) != 2 || !slices.Equal(got[1], []string{"--bg", "--resume", self, "three"}) {
+	if got := resumed(); len(got) != 2 || !slices.Equal(got[1], []string{"--bg", "--resume", self}) {
 		t.Errorf("claude ran with %q", got)
 	}
 
@@ -762,4 +843,205 @@ func TestCodexQueueArguments(t *testing.T) {
 			t.Errorf("%v: codex ran with %q, want %q", c.args, got, c.want)
 		}
 	}
+}
+
+// A background session that claude agents lists is respawned by its short
+// id, which isn't the start of its session id, then delivered to at the
+// socket that it listens at now: the user line alone, without the token of
+// join's own socket, which is gone.
+func TestJoinRespawnsSession(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	config := filepath.Join(e.home, "cfg")
+	e.vars["CLAUDE_CONFIG_DIR"] = config
+	e.vars["CLAUDE_CODE_SESSION_ID"] = self
+	e.vars["CLAUDE_CODE_MESSAGING_SOCKET"] = filepath.Join(testdir.New(t), "gone")
+	e.vars["CLAUDE_CODE_MESSAGING_TOKEN"] = "tok-gone"
+	program, runs := fake(t, 0)
+	t.Setenv(agentsEnv, `[{"id":"68530e0c","kind":"background","sessionId":"68530e0c-9299-40e2-88a5-ad721bc007ce","state":"done"},`+
+		`{"id":"c1cc3dcb","kind":"background","sessionId":"`+self+`","state":"done"}]`)
+
+	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer", "--deliver", "claude-code", "--resume")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with claude-code\n") })
+	e.say(t, "@claude-code/reviewer wake up")
+	eventually(t, "respawned", func() bool { return len(runs()) == 2 })
+	want := [][]string{{"agents", "--json", "--all"}, {"respawn", "c1cc3dcb"}}
+	if got := runs(); !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("claude ran with %q, want %q", got, want)
+	}
+	sock, got := serveSocket(t)
+	writeJob(t, config, "112457.json", self, "c1cc3dcb", sock)
+	if s := receive(t, got); s.data != userLine(news("claude-code/reviewer", "  #1 human/alice: @claude-code/reviewer wake up")) {
+		t.Errorf("the socket got %q", s.data)
+	}
+	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
+	if !strings.Contains(j.err.String(), "restarted it with claude respawn c1cc3dcb") {
+		t.Errorf("standard error = %q", j.err.String())
+	}
+	stopped(t, j)
+}
+
+// A resume that starts a copy under another id, as claude does for a session
+// that runs after all, is followed: the copy is delivered to, and brought
+// back, from then on.
+func TestJoinFollowsCopy(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	config := filepath.Join(e.home, "cfg")
+	e.vars["CLAUDE_CONFIG_DIR"] = config
+	e.vars["CLAUDE_CODE_SESSION_ID"] = self
+	program, runs := fake(t, 0)
+	const copied = "dd27a657-2f9d-4ab8-bcd9-711cb0a3ded8"
+	t.Setenv(stdoutEnv, "backgrounded · dd27a657 (idle — send a prompt to start)\n")
+	t.Setenv(stderrEnv, "note: session 7e9a1b22 is already running in the background, so this started a copy as dd27a657. `claude attach 7e9a1b22` opens the original.\n")
+
+	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer", "--deliver", "claude-code", "--session", other, "--resume")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with claude-code\n") })
+	e.say(t, "@claude-code/reviewer wake up")
+	eventually(t, "resumed", func() bool { return len(runs()) == 2 })
+	sock, got := serveSocket(t)
+	writeJob(t, config, "113734.json", copied, "dd27a657", sock)
+	if s := receive(t, got); !strings.Contains(s.data, "#1 human/alice: @claude-code/reviewer wake up") {
+		t.Errorf("the copy's socket got %q", s.data)
+	}
+	eventually(t, "said it follows the copy", func() bool {
+		return strings.Contains(j.err.String(), "delivering to "+copied+" from now on")
+	})
+
+	// The original listens too, now: the copy is still the one delivered to.
+	orig, origGot := serveSocket(t)
+	writeJob(t, config, "113435.json", other, "7e9a1b22", orig)
+	e.say(t, "@claude-code/reviewer again")
+	if s := receive(t, got); !strings.Contains(s.data, "#2 human/alice: @claude-code/reviewer again") {
+		t.Errorf("the copy's socket got %q", s.data)
+	}
+
+	// The copy stops: it is the one brought back.
+	writeJob(t, config, "113734.json", copied, "dd27a657", filepath.Join(testdir.New(t), "gone"))
+	e.say(t, "@claude-code/reviewer third")
+	eventually(t, "resumed the copy", func() bool { return len(runs()) == 4 })
+	if got := runs(); !slices.Equal(got[3], []string{"--bg", "--resume", copied}) {
+		t.Errorf("claude ran with %q", got)
+	}
+	sock3, got3 := serveSocket(t)
+	writeJob(t, config, "113734.json", copied, "dd27a657", sock3)
+	if s := receive(t, got3); !strings.Contains(s.data, "#3 human/alice: @claude-code/reviewer third") {
+		t.Errorf("the copy's new socket got %q", s.data)
+	}
+	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 3 })
+	nothing(t, "the original", origGot)
+	stopped(t, j)
+}
+
+// A resumed session that doesn't listen within the wait keeps its messages
+// unread; join tries again later, resuming it again, and delivers once it
+// listens.
+func TestJoinResumeNeverListens(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	config := filepath.Join(e.home, "cfg")
+	e.vars["CLAUDE_CONFIG_DIR"] = config
+	e.vars["CLAUDE_CODE_SESSION_ID"] = self
+	program, runs := fake(t, 0)
+	t.Setenv(stdoutEnv, "backgrounded · 7e9a1b22 (idle — send a prompt to start)\n")
+	resumes := func() int {
+		n := 0
+		for _, r := range runs() {
+			if slices.Equal(r, []string{"--bg", "--resume", other}) {
+				n++
+			}
+		}
+		return n
+	}
+
+	j := e.joinRoom(t, func(env *Env) { withPrograms(program)(env); env.ClaudeResumeWait = 300 * time.Millisecond },
+		"--name", "reviewer", "--deliver", "claude-code", "--session", other, "--resume")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with claude-code\n") })
+	e.say(t, "@claude-code/reviewer wake up")
+	eventually(t, "gave up for now", func() bool {
+		return strings.Contains(j.err.String(), "didn't listen within 300ms") && strings.Contains(j.err.String(), "trying again in 1s")
+	})
+	if c := e.cursor(t); c != 0 {
+		t.Errorf("cursor of messages that weren't delivered = %d", c)
+	}
+	eventually(t, "resumed it again", func() bool { return resumes() >= 2 })
+
+	sock, got := serveSocket(t)
+	writeJob(t, config, "114422.json", other, "7e9a1b22", sock)
+	if s := receive(t, got); !strings.Contains(s.data, "#1 human/alice: @claude-code/reviewer wake up") {
+		t.Errorf("the socket got %q", s.data)
+	}
+	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
+	stopped(t, j)
+}
+
+// While a session that it brought back hasn't listened within its wait,
+// deliveries wait for it rather than run claude again; once it stops again,
+// it is brought back again, and resumed when respawn fails.
+func TestClaudeResumeOncePerStop(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	cfg := filepath.Join(e.home, "cfg")
+	e.vars["CLAUDE_CONFIG_DIR"] = cfg
+	e.vars["CLAUDE_CODE_SESSION_ID"] = self
+	program, runs := fake(t, 0)
+	t.Setenv(agentsEnv, `[{"id":"7e9a1b22","kind":"background","sessionId":"`+other+`","state":"done"}]`)
+	d, err := e.choose(t, io.Discard, withPrograms(program), "--deliver", "claude-code", "--session", other, "--resume")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Deliveries cut short while the session hasn't listened yet.
+	short := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := d.Deliver(ctx, "one"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("error = %v", err)
+		}
+	}
+	for range 3 {
+		short()
+	}
+	agents, respawned := []string{"agents", "--json", "--all"}, []string{"respawn", "7e9a1b22"}
+	if got, want := runs(), [][]string{agents, respawned}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("claude ran with %q, want %q", got, want)
+	}
+	sock, got := serveSocket(t)
+	writeJob(t, cfg, "1.json", other, "7e9a1b22", sock)
+	if err := d.Deliver(t.Context(), "two"); err != nil {
+		t.Fatal(err)
+	}
+	if s := receive(t, got); s.data != userLine("two") {
+		t.Errorf("the socket got %q", s.data)
+	}
+	if n := len(runs()); n != 2 {
+		t.Errorf("claude ran %d times", n)
+	}
+
+	// It stops again: brought back again, with claude --bg --resume once
+	// respawn fails.
+	writeJob(t, cfg, "1.json", other, "7e9a1b22", filepath.Join(testdir.New(t), "gone"))
+	t.Setenv(respawnExitEnv, "1")
+	t.Setenv(stdoutEnv, "backgrounded · 7e9a1b22 (idle — send a prompt to start)\n")
+	short()
+	short()
+	want := [][]string{agents, respawned, agents, respawned, {"--bg", "--resume", other}}
+	if got := runs(); !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("claude ran with %q, want %q", got, want)
+	}
+	sock2, got2 := serveSocket(t)
+	writeJob(t, cfg, "1.json", other, "7e9a1b22", sock2)
+	if err := d.Deliver(t.Context(), "three"); err != nil {
+		t.Fatal(err)
+	}
+	if s := receive(t, got2); s.data != userLine("three") {
+		t.Errorf("the socket got %q", s.data)
+	}
+	if n := len(runs()); n != 5 {
+		t.Errorf("claude ran %d times", n)
+	}
+	nothing(t, "the first socket", got)
 }

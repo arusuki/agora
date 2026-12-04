@@ -48,7 +48,11 @@ type Env struct {
 	// join runs to deliver into Claude Code and Codex; empty means claude
 	// and codex, found on the PATH.
 	ClaudeProgram, CodexProgram string
-	Now                         func() time.Time
+	// ClaudeResumeWait is how long agora room join --resume waits for a
+	// Claude Code session that it respawned or resumed to listen; zero means
+	// a minute.
+	ClaudeResumeWait time.Duration
+	Now              func() time.Time
 	// Context stops commands that run until they are interrupted, serve. If
 	// it is nil, they stop on an interrupt signal.
 	Context context.Context

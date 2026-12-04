@@ -262,8 +262,11 @@ the default, the first of these that fits. Create the room once with
   Join delivers to another session by its id, which it finds in Claude
   Code's session files (`CLAUDE_CONFIG_DIR`, else `~/.claude`). Run it as
   that session, so that what the session says in the room is the member's
-  too, and add `--resume` to continue the session in the background
-  (`claude --bg --resume ID`) when it isn't running:
+  too, and add `--resume` to bring the session back when it isn't running:
+  join restarts a background session with `claude respawn`, or continues
+  another in the background with `claude --bg --resume ID`, without a
+  prompt, waits for it to listen, and delivers through its socket, once per
+  time it stops; it follows a copy that claude starts in its place:
 
   ```sh
   agora room join dev --name reviewer --as claude-code/SESSION --deliver claude-code --session SESSION --resume

@@ -87,6 +87,9 @@ func (c *ctx) roomJoin(roomID string) error {
 	} else {
 		fmt.Fprintf(log, "agora: delivering with %s\n", d.mode)
 	}
+	if cc, ok := d.Deliverer.(claudeCode); ok && cc.resume != nil {
+		cc.resume.log = log
+	}
 	j := &joiner{cl: cl, room: roomID, member: m.Member, all: c.o.all, deliver: d, text: room.Envelope, log: log, window: joinWindow, pause: joinPause}
 	if c.o.json {
 		if d.mode == "print" {

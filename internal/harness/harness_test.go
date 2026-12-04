@@ -24,12 +24,14 @@ import (
 // deliverers run, so that the tests need no shell and no other executable,
 // and run alike on Linux, macOS, and Windows. A run with fakeEnv set is the
 // fake: it records its arguments in the file that argsEnv names, writes
-// stderrEnv to its standard error, and exits with the status of exitEnv.
-// holdEnv makes it start a process that holds its standard error for a few
-// seconds after it exits, and blockEnv makes it wait until it is killed.
+// stdoutEnv to its standard output and stderrEnv to its standard error, and
+// exits with the status of exitEnv.
+// holdEnv makes it start a process that holds its standard output and error
+// for a few seconds after it exits, and blockEnv makes it wait until it is killed.
 const (
 	fakeEnv   = "AGORA_HARNESS_FAKE"
 	argsEnv   = "AGORA_HARNESS_ARGS"
+	stdoutEnv = "AGORA_HARNESS_STDOUT"
 	stderrEnv = "AGORA_HARNESS_STDERR"
 	exitEnv   = "AGORA_HARNESS_EXIT"
 	holdEnv   = "AGORA_HARNESS_HOLD"
@@ -54,6 +56,7 @@ func fakeProgram(mode string) int {
 			return 99
 		}
 	}
+	os.Stdout.WriteString(os.Getenv(stdoutEnv))
 	os.Stderr.WriteString(os.Getenv(stderrEnv))
 	if os.Getenv(holdEnv) != "" {
 		self, err := os.Executable()
@@ -62,7 +65,7 @@ func fakeProgram(mode string) int {
 		}
 		cmd := exec.Command(self)
 		cmd.Env = append(os.Environ(), fakeEnv+"=hold")
-		cmd.Stderr = os.Stderr
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if cmd.Start() != nil {
 			return 99
 		}
@@ -87,6 +90,7 @@ func fake(t *testing.T, stderr string, exit int) (string, func() ([]string, bool
 	t.Setenv(fakeEnv, "1")
 	t.Setenv("GORACE", "atexit_sleep_ms=0") // else the race detector holds a successful exit for a second
 	t.Setenv(argsEnv, path)
+	t.Setenv(stdoutEnv, "")
 	t.Setenv(stderrEnv, stderr)
 	t.Setenv(exitEnv, strconv.Itoa(exit))
 	return self, func() ([]string, bool) {
@@ -102,6 +106,25 @@ func fake(t *testing.T, stderr string, exit int) (string, func() ([]string, bool
 	}
 }
 
+// starts makes a Deliverer of what runs a program without the text, so that
+// the tests of the programs that deliver cover the programs that bring a
+// Claude Code session back too.
+type starts func(ctx context.Context) error
+
+func (s starts) Deliver(ctx context.Context, _ string) error { return s(ctx) }
+
+// resume, respawn, and agents run claude to bring a session back, or list
+// them, as a Deliverer.
+func resume(c ClaudeResume) Deliverer {
+	return starts(func(ctx context.Context) error { _, err := c.Start(ctx); return err })
+}
+
+func respawn(c ClaudeRespawn) Deliverer { return starts(c.Run) }
+
+func agents(program string) Deliverer {
+	return starts(func(ctx context.Context) error { _, err := ClaudeAgents(ctx, program); return err })
+}
+
 // Text that a shell would take apart, and that has lines and quotes.
 const awkward = "[agora room dev] for codex/ops:\n  #41 human/alice: \"@all\" 'standup' in $(touch pwned) `5` <&> \\ é\n"
 
@@ -112,9 +135,11 @@ func TestProgramsRunWithArguments(t *testing.T) {
 		want []string
 	}{
 		{"claude resume", func(p string) Deliverer {
-			return ClaudeResume{Program: p, Session: "61c6fd28-0000-4000-8000-000000000001"}
+			return resume(ClaudeResume{Program: p, Session: "61c6fd28-0000-4000-8000-000000000001"})
 		},
-			[]string{"--bg", "--resume", "61c6fd28-0000-4000-8000-000000000001", awkward}},
+			[]string{"--bg", "--resume", "61c6fd28-0000-4000-8000-000000000001"}},
+		{"claude respawn", func(p string) Deliverer { return respawn(ClaudeRespawn{Program: p, ID: "c1cc3dcb"}) },
+			[]string{"respawn", "c1cc3dcb"}},
 		{"codex queue", func(p string) Deliverer { return CodexQueue{Program: p, Thread: "019a-thread"} },
 			[]string{"queue", "--thread", "019a-thread", "--message", awkward}},
 		{"codex queue resume", func(p string) Deliverer { return CodexQueue{Program: p, Thread: "my thread", Resume: true} },
@@ -135,8 +160,10 @@ func TestProgramsRunWithArguments(t *testing.T) {
 
 func TestProgramsFailWithStderr(t *testing.T) {
 	for name, d := range map[string]func(string) Deliverer{
-		"claude": func(p string) Deliverer { return ClaudeResume{Program: p, Session: "s1"} },
-		"codex":  func(p string) Deliverer { return CodexQueue{Program: p, Thread: "t1"} },
+		"claude":         func(p string) Deliverer { return resume(ClaudeResume{Program: p, Session: "s1"}) },
+		"claude respawn": func(p string) Deliverer { return respawn(ClaudeRespawn{Program: p, ID: "s1"}) },
+		"claude agents":  agents,
+		"codex":          func(p string) Deliverer { return CodexQueue{Program: p, Thread: "t1"} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			program, _ := fake(t, "  thread t1 not found\nin the daemon\n\n", 3)
@@ -163,7 +190,7 @@ func TestProgramsFailWithStderr(t *testing.T) {
 func TestProgramsDefaultNames(t *testing.T) {
 	t.Setenv("PATH", testdir.New(t)) // holds neither claude nor codex
 	for name, d := range map[string]Deliverer{
-		"claude": ClaudeResume{Session: "s1"},
+		"claude": resume(ClaudeResume{Session: "s1"}),
 		"codex":  CodexQueue{Thread: "t1"},
 	} {
 		if err := d.Deliver(t.Context(), "hello"); err == nil || !strings.Contains(err.Error(), `"`+name+`"`) {
@@ -175,8 +202,9 @@ func TestProgramsDefaultNames(t *testing.T) {
 func TestProgramsRefuseWhatTheyCantSay(t *testing.T) {
 	program, args := fake(t, "", 0)
 	cases := map[string]Deliverer{
-		"option-like text, claude": ClaudeResume{Program: program, Session: "s1"},
-		"option-like text, codex":  CodexQueue{Program: program, Thread: "t1"},
+		"option-like session, claude": resume(ClaudeResume{Program: program, Session: "--dangerously-skip-permissions"}),
+		"option-like id, respawn":     respawn(ClaudeRespawn{Program: program, ID: "--dangerously-skip-permissions"}),
+		"option-like text, codex":     CodexQueue{Program: program, Thread: "t1"},
 	}
 	for name, d := range cases {
 		if err := d.Deliver(t.Context(), "--dangerously-skip-permissions"); err == nil || !strings.Contains(err.Error(), "option") {
@@ -184,8 +212,9 @@ func TestProgramsRefuseWhatTheyCantSay(t *testing.T) {
 		}
 	}
 	for name, d := range map[string]Deliverer{
-		"no session": ClaudeResume{Program: program},
-		"no thread":  CodexQueue{Program: program},
+		"no session":            resume(ClaudeResume{Program: program}),
+		"no session to respawn": respawn(ClaudeRespawn{Program: program}),
+		"no thread":             CodexQueue{Program: program},
 	} {
 		if err := d.Deliver(t.Context(), "hello"); err == nil {
 			t.Errorf("%s: delivered", name)
@@ -217,7 +246,7 @@ func TestProgramsDontWaitForWhatTheyStarted(t *testing.T) {
 	waitDelay = 100 * time.Millisecond
 	t.Cleanup(func() { waitDelay = old })
 	start := time.Now()
-	if err := (ClaudeResume{Program: program, Session: "s1"}).Deliver(t.Context(), "hello"); err != nil {
+	if _, err := (ClaudeResume{Program: program, Session: "s1"}).Start(t.Context()); err != nil {
 		t.Error(err)
 	}
 	if d := time.Since(start); d > 2*time.Second {
@@ -563,5 +592,100 @@ func TestFindThenDeliver(t *testing.T) {
 	}
 	if s := receive(t, got); s.data != `{"type":"user","message":{"role":"user","content":"hi"}}`+"\n" {
 		t.Errorf("received %q", s.data)
+	}
+}
+
+// claude --bg --resume names the session that it started: on standard
+// output, and, for a copy of a session that runs, on standard error too, as
+// Claude Code 2.1.337 does.
+func TestClaudeResumeNamesWhatItStarted(t *testing.T) {
+	for _, c := range []struct {
+		name, stdout, stderr, want string
+	}{
+		{"stopped background session",
+			"backgrounded · 68530e0c · agora-spike-1\n  claude agents             list sessions\n  claude attach 68530e0c    open in this terminal\n",
+			"note: woke session 68530e0c with its saved options (-n, --model).\n", "68530e0c"},
+		{"idle, without a prompt", "backgrounded · eaf8adf1 (idle — send a prompt to start)\n", "", "eaf8adf1"},
+		{"a copy",
+			"backgrounded · dd27a657 (idle — send a prompt to start)\n  claude stop dd27a657      stop this session\n",
+			"note: session 68530e0c is already running in the background, so this started a copy as dd27a657. `claude attach 68530e0c` opens the original.\n",
+			"dd27a657"},
+		{"a copy, said only on standard error", "", "note: session 68530e0c is already running in the background, so this started a copy as dd27a657. `claude attach 68530e0c` opens the original.\n", "dd27a657"},
+		{"nothing named", "done\n", "", ""},
+		{"not an id", "backgrounded · (idle)\n", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			program, args := fake(t, c.stderr, 0)
+			t.Setenv(stdoutEnv, c.stdout)
+			got, err := ClaudeResume{Program: program, Session: "68530e0c-9299-40e2-88a5-ad721bc007ce"}.Start(t.Context())
+			if err != nil || got != c.want {
+				t.Errorf("started %q, %v; want %q", got, err, c.want)
+			}
+			if a, _ := args(); !slices.Equal(a, []string{"--bg", "--resume", "68530e0c-9299-40e2-88a5-ad721bc007ce"}) {
+				t.Errorf("arguments = %q", a)
+			}
+		})
+	}
+}
+
+// claude agents lists background sessions with the short ids that respawn
+// takes, which aren't always the start of their session ids.
+func TestClaudeAgents(t *testing.T) {
+	program, args := fake(t, "", 0)
+	t.Setenv(stdoutEnv, `[{"id":"c1cc3dcb","cwd":"/home/u/dev","kind":"background","startedAt":1796424583932,`+
+		`"sessionId":"61c6fd28-4672-4e59-85fb-d1c37b8305ac","name":"x","status":"busy","state":"working","pid":1416},`+
+		`{"id":"68530e0c","kind":"background","sessionId":"68530e0c-9299-40e2-88a5-ad721bc007ce","state":"done"}]`+"\n")
+	got, err := ClaudeAgents(t.Context(), program)
+	want := []ClaudeAgent{
+		{ID: "c1cc3dcb", SessionID: "61c6fd28-4672-4e59-85fb-d1c37b8305ac", Kind: "background"},
+		{ID: "68530e0c", SessionID: "68530e0c-9299-40e2-88a5-ad721bc007ce", Kind: "background"},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("agents = %+v, %v; want %+v", got, err, want)
+	}
+	if a, _ := args(); !slices.Equal(a, []string{"agents", "--json", "--all"}) {
+		t.Errorf("arguments = %q", a)
+	}
+
+	t.Setenv(stdoutEnv, "No background sessions.\n")
+	if _, err := ClaudeAgents(t.Context(), program); err == nil || !strings.Contains(err.Error(), "claude agents") {
+		t.Errorf("a list that isn't JSON: error = %v", err)
+	}
+}
+
+// A session is found by what its file says: its id, or its job's.
+func TestFindClaudeSession(t *testing.T) {
+	dir := testdir.New(t)
+	base := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	const a, b = "68530e0c-9299-40e2-88a5-ad721bc007ce", "dd27a657-2f9d-4ab8-bcd9-711cb0a3ded8"
+	writeSession(t, dir, "1417.json", base, []byte(`{"pid":1417,"sessionId":"`+a+`","kind":"bg","jobId":"68530e0c","messagingSocketPath":"/cc/1417.sock"}`))
+	writeSession(t, dir, "112457.json", base.Add(time.Hour), []byte(`{"pid":112457,"sessionId":"`+a+`","kind":"bg","jobId":"68530e0c","messagingSocketPath":"/cc/112457.sock"}`))
+	writeSession(t, dir, "113734.json", base, []byte(`{"pid":113734,"sessionId":"`+b+`","kind":"bg","jobId":"dd27a657","messagingSocketPath":"/cc/113734.sock"}`))
+	writeSession(t, dir, "2.json", base.Add(2*time.Hour), []byte(`{"pid":2,"sessionId":"s2","kind":"interactive"}`))
+
+	for _, c := range []struct {
+		name  string
+		match func(ClaudeSession) bool
+		want  ClaudeSession
+	}{
+		{"by job, the newest file", func(s ClaudeSession) bool { return s.JobID == "68530e0c" }, ClaudeSession{a, "68530e0c", "/cc/112457.sock"}},
+		{"a copy, by job", func(s ClaudeSession) bool { return s.JobID == "dd27a657" }, ClaudeSession{b, "dd27a657", "/cc/113734.sock"}},
+		{"by id", func(s ClaudeSession) bool { return s.SessionID == b }, ClaudeSession{b, "dd27a657", "/cc/113734.sock"}},
+	} {
+		if got, err := FindClaudeSession(dir, c.match); err != nil || got != c.want {
+			t.Errorf("%s: %+v, %v; want %+v", c.name, got, err, c.want)
+		}
+	}
+	for name, match := range map[string]func(ClaudeSession) bool{
+		"no such job":    func(s ClaudeSession) bool { return s.JobID == "8ad731df" },
+		"no socket":      func(s ClaudeSession) bool { return s.SessionID == "s2" },
+		"nothing at all": func(ClaudeSession) bool { return false },
+	} {
+		if got, err := FindClaudeSession(dir, match); !errors.Is(err, ErrNotRunning) || got != (ClaudeSession{}) {
+			t.Errorf("%s: %+v, %v; want ErrNotRunning", name, got, err)
+		}
+	}
+	if _, err := FindClaudeSession("", func(ClaudeSession) bool { return true }); err == nil || errors.Is(err, ErrNotRunning) {
+		t.Errorf("no configuration directory: error = %v", err)
 	}
 }

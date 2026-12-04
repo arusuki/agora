@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"sync"
+	"time"
 
 	"github.com/zlcwwhq/agora/internal/harness"
 )
@@ -105,7 +109,7 @@ func (c *ctx) claudeDelivery(session string) (delivery, error) {
 		if d.session == "" {
 			return delivery{}, errors.New("--resume needs the session to resume: pass --session ID or set CLAUDE_CODE_SESSION_ID")
 		}
-		d.resume = harness.ClaudeResume{Program: c.env.ClaudeProgram, Session: d.session}
+		d.resume = &claudeResume{program: c.env.ClaudeProgram, session: d.session, wait: cmp.Or(c.env.ClaudeResumeWait, time.Minute)}
 	}
 	if (session != "" || c.o.resume) && d.configDir == "" {
 		return delivery{}, errors.New("can't tell where Claude Code keeps its session files: set CLAUDE_CONFIG_DIR to an absolute path, or HOME")
@@ -114,44 +118,195 @@ func (c *ctx) claudeDelivery(session string) (delivery, error) {
 }
 
 // claudeCode delivers into a Claude Code session's inbox, and, with resume,
-// resumes the session where it doesn't run.
+// brings the session back where it doesn't run.
 type claudeCode struct {
 	// inbox is the socket and token of the session that runs join, when
 	// join delivers to it; else the session is looked up by its id.
 	inbox harness.ClaudeInbox
-	// session is the id of the session to look up, or to resume; configDir
-	// is where Claude Code keeps its session files.
+	// session is the id of the session to look up, or to bring back;
+	// configDir is where Claude Code keeps its session files.
 	session, configDir string
-	// resume, if set, delivers to a session that isn't running.
-	resume harness.Deliverer
+	// resume, if set, brings back a session that isn't running.
+	resume *claudeResume
 }
 
-// Deliver delivers text into the session, resuming it when it doesn't run
-// and join was told to.
+// Deliver delivers text into the session, bringing it back when it doesn't
+// run and join was told to.
 func (d claudeCode) Deliver(ctx context.Context, text string) error {
-	err := d.toInbox(ctx, text)
-	if d.resume != nil && errors.Is(err, harness.ErrNotRunning) {
-		return d.resume.Deliver(ctx, text)
+	if d.resume != nil {
+		return d.resume.deliver(ctx, d, text)
 	}
-	return err
+	return toInbox(ctx, d.inbox, d.configDir, d.session, text, false)
 }
 
-// toInbox delivers text to the session's inbox. A session found by its id is
-// looked up for each delivery, as one that was resumed or restarted listens
-// on a socket of its own; it is delivered to without a token, so that its
-// crossSessionInbound setting decides whether it takes the text.
-func (d claudeCode) toInbox(ctx context.Context, text string) error {
-	if d.inbox.Socket != "" {
-		err := d.inbox.Deliver(ctx, text)
-		// With resume, a socket that is gone may be the session's before it
-		// was resumed, which now listens at another.
-		if d.resume == nil || !errors.Is(err, harness.ErrNotRunning) {
+// toInbox delivers text to the inbox of a session: to inbox, its own socket
+// and token, if it has one, and else to the socket that the session files
+// in configDir name for session, looked up for each delivery, as one that
+// was resumed or restarted listens at a socket of its own. With lookup, a
+// session whose own socket is gone is looked up too, since it may have been
+// brought back. A session found by its id is delivered to without a token, so
+// that its crossSessionInbound setting decides whether it takes the text.
+func toInbox(ctx context.Context, inbox harness.ClaudeInbox, configDir, session, text string, lookup bool) error {
+	if inbox.Socket != "" {
+		err := inbox.Deliver(ctx, text)
+		if !lookup || !errors.Is(err, harness.ErrNotRunning) {
 			return err
 		}
 	}
-	socket, err := harness.FindClaudeSocket(d.configDir, d.session)
+	socket, err := harness.FindClaudeSocket(configDir, session)
 	if err != nil {
 		return err
 	}
 	return harness.ClaudeInbox{Socket: socket}.Deliver(ctx, text)
+}
+
+// resumePoll is how often join looks for a session that it brought back.
+const resumePoll = 250 * time.Millisecond
+
+// claudeResume brings back a Claude Code session that isn't running, once
+// per time it stops: with claude respawn, if it is a background one, else
+// with claude --bg --resume, without a prompt, so that what it is sent
+// arrives through its socket, as a message from another session. It follows
+// a copy that claude started in its place.
+type claudeResume struct {
+	// program is claude; wait how long a session that it brought back has to
+	// listen.
+	program string
+	wait    time.Duration
+	// log, if set, is where it says what it does.
+	log io.Writer
+
+	mu sync.Mutex
+	// session is the id of the session that it delivers to and brings back:
+	// join's, or, once claude started a copy, the copy's.
+	session string
+	// pending is the session that it brought back, until it listens or its
+	// wait is over.
+	pending *broughtBack
+}
+
+// broughtBack is a session that claude was run to bring back.
+type broughtBack struct {
+	// short is the id that claude named, matched by the session files'
+	// jobId; when it named none, the session files' sessionId is session.
+	short, session string
+	// until is when its wait is over.
+	until time.Time
+}
+
+// matches reports whether s is the session that was brought back.
+func (b *broughtBack) matches(s harness.ClaudeSession) bool {
+	if b.short != "" {
+		return s.JobID == b.short
+	}
+	return s.SessionID == b.session
+}
+
+func (r *claudeResume) logf(format string, args ...any) {
+	if r.log != nil {
+		fmt.Fprintf(r.log, "agora: "+format+"\n", args...)
+	}
+}
+
+// deliver delivers text into the session, as d says where, bringing it back
+// first if it isn't running and nothing that it ran is pending, then waiting
+// for it.
+func (r *claudeResume) deliver(ctx context.Context, d claudeCode, text string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pending == nil {
+		inbox := d.inbox
+		if r.session != d.session {
+			// Join's own socket and token are the session's that it left.
+			inbox = harness.ClaudeInbox{}
+		}
+		err := toInbox(ctx, inbox, d.configDir, r.session, text, true)
+		if !errors.Is(err, harness.ErrNotRunning) {
+			return err
+		}
+		if err := r.bringBack(ctx); err != nil {
+			return err
+		}
+	}
+	return r.await(ctx, d.configDir, text)
+}
+
+// bringBack runs claude respawn for a background session that claude agents
+// lists, else, or if either fails, claude --bg --resume, and makes what it
+// started pending.
+func (r *claudeResume) bringBack(ctx context.Context) error {
+	if short := r.agentID(ctx); short != "" {
+		err := harness.ClaudeRespawn{Program: r.program, ID: short}.Run(ctx)
+		if err == nil {
+			r.logf("claude-code session %s isn't running: restarted it with claude respawn %s", r.session, short)
+			r.pending = &broughtBack{short: short, session: r.session, until: time.Now().Add(r.wait)}
+			return nil
+		}
+		if ctx.Err() != nil {
+			return err
+		}
+		r.logf("%v; resuming it instead", err)
+	}
+	short, err := harness.ClaudeResume{Program: r.program, Session: r.session}.Start(ctx)
+	if err != nil {
+		return err
+	}
+	r.logf("claude-code session %s isn't running: resumed it with claude --bg --resume", r.session)
+	r.pending = &broughtBack{short: short, session: r.session, until: time.Now().Add(r.wait)}
+	return nil
+}
+
+// agentID returns the short id under which claude agents lists the session
+// as a background one, empty if it doesn't or can't list it.
+func (r *claudeResume) agentID(ctx context.Context) string {
+	agents, err := harness.ClaudeAgents(ctx, r.program)
+	if err != nil {
+		return ""
+	}
+	for _, a := range agents {
+		if a.SessionID == r.session && a.Kind == "background" {
+			return a.ID
+		}
+	}
+	return ""
+}
+
+// await waits for the pending session to listen, and delivers text to it.
+// Once it listens, the session that it is is the one delivered to from then
+// on; once its wait is over, it is no longer pending, and the delivery fails
+// as one to a session that isn't running.
+func (r *claudeResume) await(ctx context.Context, configDir, text string) error {
+	p := r.pending
+	for {
+		s, err := harness.FindClaudeSession(configDir, p.matches)
+		if err == nil {
+			err = harness.ClaudeInbox{Socket: s.Socket}.Deliver(ctx, text)
+			if !errors.Is(err, harness.ErrNotRunning) {
+				// It listens: delivered, or failed as to a running session.
+				r.pending = nil
+				r.follow(s.SessionID)
+				return err
+			}
+		}
+		if !errors.Is(err, harness.ErrNotRunning) {
+			return err
+		}
+		if !time.Now().Before(p.until) {
+			r.pending = nil
+			return fmt.Errorf("%w: claude-code session %s didn't listen within %s of being brought back", harness.ErrNotRunning, p.session, r.wait)
+		}
+		if !sleep(ctx, resumePoll) {
+			return fmt.Errorf("waiting for claude-code session %s: %w", p.session, ctx.Err())
+		}
+	}
+}
+
+// follow makes session the one delivered to and brought back from then on,
+// saying so if it is a copy that claude started in place of the one before.
+func (r *claudeResume) follow(session string) {
+	if session == "" || session == r.session {
+		return
+	}
+	r.logf("claude started claude-code session %s in place of %s, which it copied: delivering to %s from now on", session, r.session, session)
+	r.session = session
 }

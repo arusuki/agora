@@ -126,29 +126,54 @@ func isNamedPipe(path string) bool {
 	return len(p) >= len(pipePrefix) && strings.EqualFold(p[:len(pipePrefix)], pipePrefix)
 }
 
+// ClaudeSession is a Claude Code session as its session file names it.
+type ClaudeSession struct {
+	// SessionID is the session's id.
+	SessionID string `json:"sessionId"`
+	// JobID, for a background session, is its short id, which claude prints
+	// when it starts or restarts it, and claude respawn takes.
+	JobID string `json:"jobId"`
+	// Socket is the path of its inbox socket.
+	Socket string `json:"messagingSocketPath"`
+}
+
 // FindClaudeSocket returns the inbox socket of the Claude Code session with
-// id sessionID, as the session files in configDir, Claude Code's
-// configuration directory, name it: sessions/*.json, which hold
-// sessionId and messagingSocketPath among other fields. When several files
-// have the id, the most recently modified one counts. It wraps ErrNotRunning
-// when no file has the id or the one that counts names no socket. Files that
-// can't be read or aren't JSON objects are skipped, as are the directory's
-// other files, such as its keys.
+// id sessionID, as FindClaudeSession finds it.
 func FindClaudeSocket(configDir, sessionID string) (string, error) {
-	if configDir == "" || sessionID == "" {
-		return "", errors.New("harness: finding a session's socket needs Claude Code's configuration directory and a session id")
+	if sessionID == "" {
+		return "", errors.New("harness: finding a session's socket needs a session id")
+	}
+	s, err := FindClaudeSession(configDir, func(s ClaudeSession) bool { return s.SessionID == sessionID })
+	if err != nil {
+		return "", fmt.Errorf("%w for session %s", err, sessionID)
+	}
+	return s.Socket, nil
+}
+
+// FindClaudeSession returns the Claude Code session for which match reports
+// true, as the session files in configDir, Claude Code's configuration
+// directory, name it: sessions/*.json, which hold sessionId, jobId, and
+// messagingSocketPath among other fields. When several files match, the most
+// recently modified one counts. It wraps ErrNotRunning when no file matches
+// or the one that counts names no socket. Files that can't be read or aren't
+// JSON objects are skipped, as are the directory's other files, such as its
+// keys. A file is no proof that the session runs: one of a process that is
+// gone may stay, naming a socket that no longer answers.
+func FindClaudeSession(configDir string, match func(ClaudeSession) bool) (ClaudeSession, error) {
+	if configDir == "" {
+		return ClaudeSession{}, errors.New("harness: finding a session needs Claude Code's configuration directory")
 	}
 	dir := filepath.Join(configDir, "sessions")
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("%w: no session files in %s", ErrNotRunning, dir)
+		return ClaudeSession{}, fmt.Errorf("%w: no session files in %s", ErrNotRunning, dir)
 	}
 	if err != nil {
-		return "", fmt.Errorf("harness: %w", err)
+		return ClaudeSession{}, fmt.Errorf("harness: %w", err)
 	}
-	var socket string
+	var found ClaudeSession
 	var newest time.Time
-	found := false
+	matched := false
 	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
 			continue
@@ -157,11 +182,8 @@ func FindClaudeSocket(configDir, sessionID string) (string, error) {
 		if err != nil {
 			continue
 		}
-		var s struct {
-			SessionID string `json:"sessionId"`
-			Socket    string `json:"messagingSocketPath"`
-		}
-		if json.Unmarshal(raw, &s) != nil || s.SessionID != sessionID {
+		var s ClaudeSession
+		if json.Unmarshal(raw, &s) != nil || !match(s) {
 			continue
 		}
 		info, err := e.Info()
@@ -169,12 +191,12 @@ func FindClaudeSocket(configDir, sessionID string) (string, error) {
 			continue
 		}
 		// The later name wins a tie, which names are sorted for.
-		if !found || !info.ModTime().Before(newest) {
-			socket, newest, found = s.Socket, info.ModTime(), true
+		if !matched || !info.ModTime().Before(newest) {
+			found, newest, matched = s, info.ModTime(), true
 		}
 	}
-	if socket == "" {
-		return "", fmt.Errorf("%w: no socket for session %s in %s", ErrNotRunning, sessionID, dir)
+	if found.Socket == "" {
+		return ClaudeSession{}, fmt.Errorf("%w: no socket in %s", ErrNotRunning, dir)
 	}
-	return socket, nil
+	return found, nil
 }
