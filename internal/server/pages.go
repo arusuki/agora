@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"path"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -143,7 +144,19 @@ func (p *pages) file(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-cache")
+	if t, ok := staticTypes[path.Ext(r.URL.Path)]; ok {
+		w.Header().Set("Content-Type", t)
+	}
 	p.static.ServeHTTP(w, r)
+}
+
+// staticTypes are the media types of the pages' own files. The system's
+// table of types isn't asked: Windows' says application/javascript, and
+// Linux's /etc/mime.types may say anything.
+var staticTypes = map[string]string{
+	".css": "text/css; charset=utf-8",
+	".js":  "text/javascript; charset=utf-8",
+	".svg": "image/svg+xml",
 }
 
 // boardHandler handles an address within a board: b is the board that the

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 
 	"github.com/zlcwwhq/agora/internal/post"
@@ -91,7 +92,10 @@ func (c *ctx) readFile(arg, missing string, most int64) ([]byte, error) {
 		r = c.env.Stdin
 	default:
 		f, err := os.Open(c.path(arg))
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			// Said so on every system, which say it each in its own words.
+			return nil, fmt.Errorf("%s: no such file", arg)
+		} else if err != nil {
 			return nil, err
 		}
 		defer func() { _ = f.Close() }()
