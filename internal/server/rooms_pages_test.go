@@ -57,13 +57,23 @@ func (p readingStore) Seen(ctx context.Context, who post.Identity, room string, 
 }
 
 func (p readingStore) Messages(ctx context.Context, room string, q post.LogQuery) ([]post.Message, error) {
+	p.signal()
+	return p.Store.Messages(ctx, room, q)
+}
+
+func (p readingStore) WaitMessages(ctx context.Context, room string, after int64, n int, wait time.Duration) ([]post.Message, error) {
+	p.signal()
+	return p.Store.WaitMessages(ctx, room, after, n, wait)
+}
+
+// signal sends on asked, if it isn't nil, at a read of a room's messages.
+func (p readingStore) signal() {
 	if p.asked != nil {
 		select {
 		case p.asked <- struct{}{}:
 		default:
 		}
 	}
-	return p.Store.Messages(ctx, room, q)
 }
 
 // clock is a time that tests move.

@@ -24,8 +24,6 @@ const (
 	// defaultRoomHold is how long /r/ROOM/messages holds a request that has
 	// no new messages to answer.
 	defaultRoomHold = 30 * time.Second
-	// roomPoll is how often a held request looks for new messages.
-	roomPoll = 250 * time.Millisecond
 )
 
 func (p *pages) routeRooms(mux *http.ServeMux) {
@@ -305,7 +303,7 @@ func (p *pages) roomMessages(w http.ResponseWriter, r *http.Request) {
 	// Any wait above 0 makes held's context end when the server shuts down.
 	ctx, done := held(r, max(1, int64(hold/time.Second)))
 	defer done()
-	ms, err := p.newMessages(ctx, id, after, hold)
+	ms, err := p.s.Store.WaitMessages(ctx, id, after, maxFragment, hold)
 	if err != nil {
 		p.roomFailed(w, r, err, form{})
 		return
@@ -326,33 +324,6 @@ func (p *pages) roomMessages(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(buf.Bytes())
-}
-
-// newMessages returns the room's first messages after message after, at most
-// maxFragment, waiting for up to hold for there to be some. It returns none
-// when the time is up, and when ctx is done: the request is gone, or the
-// server shuts down.
-func (p *pages) newMessages(ctx context.Context, room string, after int64, hold time.Duration) ([]post.Message, error) {
-	timeUp := time.NewTimer(hold)
-	defer timeUp.Stop()
-	poll := time.NewTicker(roomPoll)
-	defer poll.Stop()
-	for {
-		ms, err := p.s.Store.Messages(ctx, room, post.LogQuery{After: &after, N: maxFragment})
-		if err != nil && ctx.Err() != nil {
-			return nil, nil
-		}
-		if err != nil || len(ms) > 0 {
-			return ms, err
-		}
-		select {
-		case <-poll.C:
-		case <-timeUp.C:
-			return nil, nil
-		case <-ctx.Done():
-			return nil, nil
-		}
-	}
 }
 
 // failRooms shows the error page of an address of rooms, which links to them.

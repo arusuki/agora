@@ -633,6 +633,34 @@ func (s *Store) Messages(ctx context.Context, room string, q post.LogQuery) ([]p
 	return out, err
 }
 
+// WaitMessages returns a room's first n messages after message after, as
+// Messages does, waiting up to wait for there to be some: woken by what is
+// said, it reads the room again only then. It returns none once the time is
+// up, or once ctx is done, even while it reads: the request is gone, or the
+// server shuts down. It only reads, so that it makes no member present nor
+// moves a cursor.
+func (s *Store) WaitMessages(ctx context.Context, room string, after int64, n int, wait time.Duration) ([]post.Message, error) {
+	over := time.NewTimer(wait)
+	defer over.Stop()
+	for {
+		changed := s.roomWaits.changes()
+		ms, err := s.Messages(ctx, room, post.LogQuery{After: &after, N: n})
+		if requestGone(ctx, err) {
+			return []post.Message{}, nil
+		}
+		if err != nil || len(ms) > 0 {
+			return ms, err
+		}
+		select {
+		case <-changed:
+		case <-over.C:
+			return ms, nil
+		case <-ctx.Done():
+			return ms, nil
+		}
+	}
+}
+
 // RoomUnread returns the unread messages of the member that who carries in
 // a room, with their context, as api/cli.md's Delivery says, marking
 // nothing. With req.Wait, it waits for them.

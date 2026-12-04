@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zlcwwhq/agora/internal/post"
 )
@@ -19,6 +20,10 @@ type RoomStore interface {
 	ResolveRoom(ctx context.Context, room string, who post.Identity) (post.RoomActor, error)
 	Say(ctx context.Context, who post.Identity, room string, req post.NewMessage) (post.Message, bool, error)
 	Messages(ctx context.Context, room string, q post.LogQuery) ([]post.Message, error)
+	// WaitMessages returns a room's first n messages after message after,
+	// waiting up to wait, woken by what is said, while it has none, and
+	// returning none when the time is up or ctx is done. It only reads.
+	WaitMessages(ctx context.Context, room string, after int64, n int, wait time.Duration) ([]post.Message, error)
 	Members(ctx context.Context, room string) ([]post.Member, error)
 	Join(ctx context.Context, who post.Identity, room string, req post.JoinRequest) (post.Member, bool, error)
 	Leave(ctx context.Context, who post.Identity, room string) (post.Member, error)

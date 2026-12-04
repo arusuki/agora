@@ -620,6 +620,104 @@ func TestRoomWaitGoneWhileBusy(t *testing.T) {
 	release()
 }
 
+func TestWaitMessages(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	s.presenceNow = func() time.Time { return now }
+	room(t, s, "dev")
+	join(t, s, ops, "dev", "ops")
+	say(t, s, alice, "dev", "one")
+	type result struct {
+		ms  []post.Message
+		err error
+	}
+	wait := func(ctx context.Context, after int64, n int, d time.Duration) <-chan result {
+		got := make(chan result, 1)
+		go func() {
+			ms, err := s.WaitMessages(ctx, "dev", after, n, d)
+			got <- result{ms, err}
+		}()
+		return got
+	}
+
+	// Messages that are there are answered at once, at most n.
+	say(t, s, alice, "dev", "two")
+	say(t, s, alice, "dev", "three")
+	if r := <-wait(ctx, 0, 2, time.Minute); r.err != nil || !slices.Equal(messageIDs(r.ms), []int64{1, 2}) {
+		t.Errorf("after 0 = %v, %v", messageIDs(r.ms), r.err)
+	}
+
+	// While there are none, it holds, and reads the room again only when
+	// something is said: with the store's one connection taken, nothing
+	// waits for it.
+	release := takeConn(t, s)
+	queued := s.db.Stats().WaitCount
+	got := wait(ctx, 3, 100, time.Minute)
+	untilQueued(t, s, queued)
+	release()
+	// Its first read had the connection before this asks for it.
+	release = takeConn(t, s)
+	queued = s.db.Stats().WaitCount
+	time.Sleep(700 * time.Millisecond)
+	if n := s.db.Stats().WaitCount - queued; n != 0 {
+		t.Errorf("a held wait read the room %d times while nothing was said", n)
+	}
+	release()
+	said := time.Now()
+	say(t, s, claude, "dev", "four")
+	select {
+	case r := <-got:
+		if r.err != nil || !slices.Equal(messageIDs(r.ms), []int64{4}) || time.Since(said) > 3*time.Second {
+			t.Errorf("woken = %v, %v, after %v", messageIDs(r.ms), r.err, time.Since(said))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the held wait wasn't woken by a message")
+	}
+
+	// It answers with nothing once its time is up, or its request is gone.
+	start := time.Now()
+	if r := <-wait(ctx, 4, 100, 300*time.Millisecond); r.err != nil || r.ms == nil || len(r.ms) != 0 || time.Since(start) < 300*time.Millisecond {
+		t.Errorf("held until the time is up = %v, %v", r.ms, r.err)
+	}
+	gone, cancel := context.WithCancel(ctx)
+	got = wait(gone, 4, 100, time.Minute)
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case r := <-got:
+		if r.err != nil || len(r.ms) != 0 {
+			t.Errorf("held until gone = %v, %v", r.ms, r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the held wait outlived its request")
+	}
+	cancel()
+	if r := <-wait(gone, 4, 100, time.Minute); r.err != nil || len(r.ms) != 0 {
+		t.Errorf("a wait already gone = %v, %v", r.ms, r.err)
+	}
+
+	// A room that doesn't exist fails at once.
+	start = time.Now()
+	_, err := s.WaitMessages(ctx, "nope", 0, 100, time.Minute)
+	wantKind(t, "WaitMessages of a room that doesn't exist", err, post.NotFound)
+	if time.Since(start) > 5*time.Second {
+		t.Errorf("a room that doesn't exist was held for %v", time.Since(start))
+	}
+
+	// It only reads: no member is made present, nor has its cursor or its
+	// last activity moved.
+	now = now.Add(time.Hour)
+	before := must[[]post.Member](t)(s.Members(ctx, "dev"))
+	got = wait(ctx, 4, 100, time.Minute)
+	time.Sleep(50 * time.Millisecond)
+	say(t, s, alice, "dev", "five")
+	<-got
+	if after := must[[]post.Member](t)(s.Members(ctx, "dev")); len(after) != 1 || after[0] != before[0] || after[0].Present {
+		t.Errorf("the member after waits = %+v, before %+v", after, before)
+	}
+}
+
 func TestRoomPresence(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()
