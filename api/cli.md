@@ -1346,10 +1346,41 @@ reach it.
     holds it for approval.
   - A session that isn't running, whose socket can't be connected to or
     that no session file names, keeps what it is sent unread, and join
-    tries again later. With `--resume`, join instead runs
-    `claude --bg --resume ID ENVELOPE`, which continues the session in the
-    background, `ID` being `--session`, else `CLAUDE_CODE_SESSION_ID`; it
-    fails at once without either.
+    tries again later.
+  - With `--resume`, join brings such a session back, idle, then delivers
+    the envelope through its socket, without a token, as with `--session`,
+    so that it arrives as a message from another session: the envelope is
+    never the session's prompt, which would make it the user's own turn.
+    `ID` is `--session`, else `CLAUDE_CODE_SESSION_ID`; join fails at once
+    without either. Without `--session`, join looks the session up by `ID`
+    in the session files once its own socket can't be connected to, before
+    it brings it back.
+    1. If `claude agents --json --all` lists a background session whose
+       `sessionId` is `ID`, join runs `claude respawn SHORT`, `SHORT` being
+       that entry's `id`, which `respawn` takes and `ID` isn't always the
+       start of; it restarts the session under the same id. Otherwise, and
+       when `claude agents` or `claude respawn` fails, join runs
+       `claude --bg --resume ID`, without a prompt, which continues the
+       session in the background under the same id, or, if it is running
+       after all, starts a copy of it under another and says so.
+    2. Join then waits, for at most about a minute after it ran claude,
+       for the session that claude started to listen: for a session file
+       whose `jobId` is the id that claude named, `SHORT`, or `X` in the
+       line `backgrounded · X` that `claude --bg --resume` prints, else, if
+       claude named none, whose `sessionId` is `ID`, to name a socket that
+       join can connect to. It delivers there.
+    3. If that session's `sessionId` isn't `ID`, as a copy's isn't, join
+       delivers to that session, and brings it back, from then on, and
+       says so on standard error; without `--session`, it no longer uses
+       its own socket and token.
+    4. Join runs claude at most once per time the session stops: while a
+       respawn or resume that it ran hasn't yet given a socket within its
+       minute, deliveries wait for it rather than run claude again. Once
+       the minute is over, the delivery fails as one to a session that
+       isn't running: its messages stay unread, and join tries again later,
+       and runs claude again if the session still isn't running then.
+    5. A `claude --bg --resume` that exits with a status other than 0 is a
+       failed delivery, tried again after the pause.
   - Not on Windows, where Claude Code's inbox is a named pipe: there join
     fails at once, saying so and suggesting `--deliver print`.
 - `codex`: runs `codex queue --thread ID --message ENVELOPE`, adding
