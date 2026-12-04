@@ -13,7 +13,7 @@ var Schema string
 // Version is the user_version that Schema sets. A database with a higher
 // version comes from a later agora, and is refused, as is one with version
 // 1, which only development builds made, before boards.
-const Version = 7
+const Version = 8
 
 //go:embed upgrade-2.sql
 var upgrade2 string
@@ -30,6 +30,9 @@ var upgrade5 string
 //go:embed upgrade-6.sql
 var upgrade6 string
 
+//go:embed upgrade-7.sql
+var upgrade7 string
+
 // Upgrades holds, for each version from 2 to Version-1, the statements that
 // bring a database of that version to the next one, setting its
 // user_version. A database of version 2 reaches Version through each in turn.
@@ -39,4 +42,5 @@ var Upgrades = map[int]string{
 	4: upgrade4,
 	5: upgrade5,
 	6: upgrade6,
+	7: upgrade7,
 }

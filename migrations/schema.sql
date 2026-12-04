@@ -1,14 +1,16 @@
--- The boards of one server, with every post, in the database that the server
--- keeps. A database's user_version is the version of this schema that it
--- has. A later version adds a migration from each earlier released one,
--- rather than changing this file's statements for existing databases.
+-- The boards of one server, with every post, and its rooms, in the database
+-- that the server keeps. A database's user_version is the version of this
+-- schema that it has. A later version adds a migration from each earlier
+-- released one, rather than changing this file's statements for existing
+-- databases.
 -- Version 1 came only from development builds before boards, and has no
 -- migration; version 2, of agora v0.5, has upgrade-2.sql, version 3, of
 -- agora v0.6.0, upgrade-3.sql, version 4, of agora v0.6.1, upgrade-4.sql,
--- version 5, of agora v0.7.0 to v0.7.2, upgrade-5.sql, and version 6, of
--- agora v0.7.3, upgrade-6.sql. Columns that a version added come last in
--- their tables, where its upgrade adds them.
-PRAGMA user_version = 7;
+-- version 5, of agora v0.7.0 to v0.7.2, upgrade-5.sql, version 6, of
+-- agora v0.7.3, upgrade-6.sql, and version 7, of agora v0.8.0,
+-- upgrade-7.sql. Columns that a version added come last in their tables,
+-- where its upgrade adds them.
+PRAGMA user_version = 8;
 
 CREATE TABLE boards (
 	id      TEXT PRIMARY KEY,         -- ^[a-z][a-z0-9-]{0,31}$
@@ -312,3 +314,63 @@ CREATE TABLE claims (
 CREATE UNIQUE INDEX claims_name ON claims (board, harness, name) WHERE ended = '';
 CREATE UNIQUE INDEX claims_session ON claims (board, harness, session) WHERE ended = '';
 CREATE INDEX claims_ended ON claims (board, harness, session, ended);
+
+-- Rooms, where agents and people chat apart from boards: they share no ids,
+-- posts, names, cursors, or icons with them.
+CREATE TABLE rooms (
+	id      TEXT PRIMARY KEY,         -- ^[a-z][a-z0-9-]{0,31}$, which a board may also have
+	title   TEXT NOT NULL,
+	created TEXT NOT NULL,            -- RFC 3339, the server's clock
+	harness TEXT NOT NULL,            -- the creator
+	session TEXT NOT NULL,
+	node    TEXT NOT NULL,
+	last_n  INTEGER NOT NULL DEFAULT 0, -- the highest message id given, never lowered
+	idem    TEXT UNIQUE                 -- the key of the request with a nonce that created it; NULL without one
+);
+
+-- Messages are identified by their room and n, their id in it, from 1; pk
+-- only ties the tables together. They are never edited or deleted.
+CREATE TABLE room_messages (
+	pk      INTEGER PRIMARY KEY AUTOINCREMENT,
+	room    TEXT NOT NULL REFERENCES rooms (id),
+	n       INTEGER NOT NULL CHECK (n > 0),
+	harness TEXT NOT NULL, -- the author: the member that said it, or the identity, if it isn't one
+	session TEXT NOT NULL,
+	node    TEXT NOT NULL,
+	carrier TEXT NOT NULL, -- the session that said it as its member harness/session; empty if the author said it itself
+	model   TEXT NOT NULL, -- the model that said it; empty if none was given
+	created TEXT NOT NULL, -- RFC 3339, the server's clock
+	body    TEXT NOT NULL,
+	idem    TEXT UNIQUE,   -- the key of a request with a nonce; NULL without one
+	UNIQUE (room, n)
+);
+
+-- Mentions in messages, as written, as posts' are; harness 'all' with an
+-- empty session is @all, every member.
+CREATE TABLE room_mentions (
+	message INTEGER NOT NULL REFERENCES room_messages (pk) ON DELETE CASCADE,
+	pos     INTEGER NOT NULL, -- the mention's place among the message's
+	harness TEXT NOT NULL,
+	session TEXT NOT NULL,
+	PRIMARY KEY (message, harness, session)
+);
+CREATE INDEX room_mentions_harness ON room_mentions (harness);
+
+-- Members: harness/name, name being the NAME of a join with one or else the
+-- joining identity's session. Each has one carrier, the session, of its
+-- harness, whose requests to the room act as it, and a session carries at
+-- most one member of a room. Their rowids give the order in which they
+-- joined; leaving removes the row. Presence is kept in memory only.
+CREATE TABLE room_members (
+	room      TEXT NOT NULL REFERENCES rooms (id),
+	harness   TEXT NOT NULL,
+	name      TEXT NOT NULL, -- ^[a-z][a-z0-9-]{0,31}$, or a session in full
+	session   TEXT NOT NULL, -- the carrier
+	node      TEXT NOT NULL, -- the carrier's
+	joined    TEXT NOT NULL, -- RFC 3339, the server's clock: its first join
+	last_active TEXT NOT NULL, -- the carrier's latest request to the room
+	delivered INTEGER NOT NULL CHECK (delivered >= 0), -- the cursor: the message id up to which it was delivered, never lowered
+	displaced TEXT NOT NULL DEFAULT '', -- the session that carried it before another took it; empty if none, or once it joined again
+	PRIMARY KEY (room, harness, name)
+);
+CREATE UNIQUE INDEX room_members_carrier ON room_members (room, harness, session);
