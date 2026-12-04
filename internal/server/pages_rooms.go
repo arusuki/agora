@@ -29,13 +29,18 @@ const (
 func (p *pages) routeRooms(mux *http.ServeMux) {
 	rooms := handlers{http.MethodGet: p.rooms}
 	say := handlers{http.MethodGet: p.roomMessages}
+	// Without a person, the address that removes members takes no method
+	// at all: 405, as the other forms' addresses answer their POST.
+	remove := handlers{http.MethodPost: nil}
 	if p.forms {
 		rooms[http.MethodPost] = p.createRoom
 		say[http.MethodPost] = p.say
+		remove[http.MethodPost] = p.removeMember
 	}
 	mux.HandleFunc("/rooms", p.handle(rooms))
 	mux.HandleFunc("/r/{room}", p.handle(handlers{http.MethodGet: p.room}))
 	mux.HandleFunc("/r/{room}/messages", p.handle(say))
+	mux.HandleFunc("/r/{room}/members/remove", p.handle(remove))
 }
 
 // chatPolicy is the Content-Security-Policy of a room's page: the one that
@@ -157,6 +162,9 @@ func (p *pages) messageRows(ctx context.Context, ms []post.Message) ([]messageRo
 
 // memberRow is a room's member as its page shows it.
 type memberRow struct {
+	// Key is the member as HARNESS/NAME, in full, which the form that
+	// removes it sends.
+	Key            string
 	Harness, Short string
 	Icon           template.HTML
 	Present        bool
@@ -242,7 +250,7 @@ func (p *pages) showRoom(w http.ResponseWriter, r *http.Request, status int, id 
 	}
 	for _, m := range members {
 		row := memberRow{
-			Harness: m.Harness, Short: strings.TrimPrefix(m.Member, m.Harness+"/"), Icon: icon(m.Harness),
+			Key: m.Harness + "/" + m.Name, Harness: m.Harness, Short: strings.TrimPrefix(m.Member, m.Harness+"/"), Icon: icon(m.Harness),
 			Present: m.Present, Active: p.stamp(m.LastActive),
 		}
 		if m.Name != m.Session {
@@ -276,6 +284,29 @@ func (p *pages) say(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, fmt.Sprintf("/r/%s#%d", id, m.ID), http.StatusSeeOther)
+}
+
+// removeMember removes the member that the form of /r/ROOM sent, as the
+// person, and leads back to the room.
+func (p *pages) removeMember(w http.ResponseWriter, r *http.Request) {
+	if _, ok := p.readForm(w, r); !ok {
+		return
+	}
+	id := r.PathValue("room")
+	if err := post.CheckRoom(id); err != nil {
+		p.failRooms(w, r, http.StatusBadRequest, sentence(err.Error()), form{})
+		return
+	}
+	k, err := post.ParseMember(r.PostForm.Get("member"))
+	if err != nil {
+		p.failRooms(w, r, http.StatusBadRequest, sentence(err.Error()), form{})
+		return
+	}
+	if _, err := p.s.Store.RemoveMember(r.Context(), p.s.Person, id, k); err != nil {
+		p.roomFailed(w, r, err, form{})
+		return
+	}
+	http.Redirect(w, r, "/r/"+id, http.StatusSeeOther)
 }
 
 // roomMessages answers /r/ROOM/messages?after=N with the HTML of the messages

@@ -432,6 +432,42 @@ func (s *Store) Leave(ctx context.Context, who post.Identity, room string) (post
 	return out, err
 }
 
+// RemoveMember removes the member k of a room, whoever carries it, with its
+// cursor, as if its carrier had left, as api/cli.md's agora room leave
+// --member says: who must be a person, or it fails with an error of kind
+// Forbidden, whatever the member.
+func (s *Store) RemoveMember(ctx context.Context, who post.Identity, room string, k post.MemberKey) (post.Member, error) {
+	// A request that waits for the member's messages answers that it is
+	// gone.
+	defer s.roomWaits.notify()
+	var out post.Member
+	if err := post.CheckRoomIdentity(who); err != nil {
+		return out, err
+	}
+	if !who.IsPerson() {
+		return out, post.Errorf(post.Forbidden, "only people (%s/...) remove a room's members, and %s isn't one: agora room leave %s lets the member that it carries go",
+			post.Person, who.Author(), room)
+	}
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		if err := checkRoom(ctx, tx, room); err != nil {
+			return err
+		}
+		m, ok, err := memberNamed(ctx, tx, room, k.Harness, k.Name)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return post.Errorf(post.NotFound, "room %s has no member %s: agora room who %s lists its members", room, k.Full(), room)
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM room_members WHERE room = ? AND harness = ? AND name = ?", room, m.harness, m.name); err != nil {
+			return err
+		}
+		out = s.memberInfo(room, m)
+		return nil
+	})
+	return out, err
+}
+
 // Members returns a room's members, in the order in which they joined.
 func (s *Store) Members(ctx context.Context, room string) ([]post.Member, error) {
 	var out []post.Member

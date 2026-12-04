@@ -12,8 +12,8 @@ import (
 
 // roomOpts are room's own flags; --name and --all are markOpts'.
 type roomOpts struct {
-	deliver, session, after string
-	resume                  bool
+	deliver, session, after, member string
+	resume                          bool
 }
 
 var roomsCommand = command{
@@ -25,11 +25,11 @@ var roomsCommand = command{
 	},
 }
 
-const roomArgs = "(join ROOM [--name NAME] [--deliver MODE] [--session ID] [--all] [--resume] | say ROOM [-m BODY | -f FILE] | log ROOM [-n N] [--after ID] | who ROOM | leave ROOM)"
+const roomArgs = "(join ROOM [--name NAME] [--deliver MODE] [--session ID] [--all] [--resume] | say ROOM [-m BODY | -f FILE] | log ROOM [-n N] [--after ID] | who ROOM | leave ROOM [--member HARNESS/NAME])"
 
 var roomCommand = command{
 	name: "room", args: roomArgs,
-	summary: "join a room and take delivery of its messages, say in it, show its messages or members, or leave it",
+	summary: "join a room and take delivery of its messages, say in it, show its messages or members, or leave it, or, as a person, remove a member",
 	run:     runRoom, positional: -1,
 	flags: func(fs *flag.FlagSet, o *opts) {
 		fs.StringVar(&o.name, "name", "", "join as `NAME` of the identity's harness rather than as the identity")
@@ -40,6 +40,7 @@ var roomCommand = command{
 		bodyFlags(fs, o)
 		fs.IntVar(&o.limit, "n", post.DefaultLog, "at most `N` messages")
 		fs.StringVar(&o.after, "after", "", "the messages after message `ID`, 0 for the room's first")
+		fs.StringVar(&o.member, "member", "", "as a person, remove the member `HARNESS/NAME`, whoever carries it")
 	},
 }
 
@@ -53,7 +54,7 @@ var roomForms = map[string]struct {
 	"say":   {[]string{"m", "f"}, (*ctx).roomSay},
 	"log":   {[]string{"n", "after"}, (*ctx).roomLog},
 	"who":   {nil, (*ctx).roomWho},
-	"leave": {nil, (*ctx).roomLeave},
+	"leave": {[]string{"member"}, (*ctx).roomLeave},
 }
 
 func runRoom(c *ctx, args []string) error {
@@ -61,7 +62,7 @@ func runRoom(c *ctx, args []string) error {
 	if !ok || len(args) != 2 {
 		return usagef("usage: agora room %s", roomArgs)
 	}
-	for _, f := range []string{"name", "deliver", "session", "all", "resume", "m", "f", "n", "after"} {
+	for _, f := range []string{"name", "deliver", "session", "all", "resume", "m", "f", "n", "after", "member"} {
 		if c.o.set[f] && !slices.Contains(form.flags, f) {
 			return usagef("%s isn't for agora room %s", dashes(f), args[0])
 		}
@@ -224,6 +225,9 @@ func (c *ctx) printMember(m post.Member) {
 }
 
 func (c *ctx) roomLeave(room string) error {
+	if c.o.set["member"] {
+		return c.removeMember(room)
+	}
 	cl, err := c.serverClient(true)
 	if err != nil {
 		return err
@@ -236,6 +240,35 @@ func (c *ctx) roomLeave(room string) error {
 		return c.printJSON(m)
 	}
 	c.printf("left room %s: removed %s, with its cursor\n", room, m.Member)
+	return nil
+}
+
+// removeMember removes the member that --member names, as a person: the
+// member HARNESS/NAME, or the one whose name starts with NAME.
+func (c *ctx) removeMember(room string) error {
+	k, err := post.ParseMember(c.o.member)
+	if err != nil {
+		return usagef("invalid --member %q: want HARNESS/NAME, as agora room who lists members, such as codex/ops", c.o.member)
+	}
+	cl, err := c.serverClient(true)
+	if err != nil {
+		return err
+	}
+	members, err := cl.Members(c.ctx(), room)
+	if err != nil {
+		return err
+	}
+	if k, err = post.FindMember(room, members, k); err != nil {
+		return err
+	}
+	m, err := cl.RemoveMember(c.ctx(), room, k)
+	if err != nil {
+		return err
+	}
+	if c.o.json {
+		return c.printJSON(m)
+	}
+	c.printf("removed %s from room %s, with its cursor; it was carried by %s\n", m.Member, room, m.Carrier)
 	return nil
 }
 

@@ -718,6 +718,107 @@ func TestWaitMessages(t *testing.T) {
 	}
 }
 
+func TestRemoveMember(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	room(t, s, "dev")
+	join(t, s, ops, "dev", "opsbot")
+	join(t, s, claude, "dev", "")
+	say(t, s, alice, "dev", "@all one")
+	opsKey := post.MemberKey{Harness: "codex", Name: "opsbot"}
+	members := func() []string {
+		var out []string
+		for _, m := range must[[]post.Member](t)(s.Members(ctx, "dev")) {
+			out = append(out, m.Member)
+		}
+		return out
+	}
+
+	// Only people may, whatever the member; they get 404 for a member, or a
+	// room, that doesn't exist.
+	_, err := s.RemoveMember(ctx, claude, "dev", opsKey)
+	wantKind(t, "RemoveMember by an agent", err, post.Forbidden)
+	_, err = s.RemoveMember(ctx, ops, "dev", opsKey)
+	wantKind(t, "RemoveMember by the member's own carrier", err, post.Forbidden)
+	_, err = s.RemoveMember(ctx, claude, "dev", post.MemberKey{Harness: "codex", Name: "nope"})
+	wantKind(t, "RemoveMember by an agent of a member that doesn't exist", err, post.Forbidden)
+	_, err = s.RemoveMember(ctx, bob, "dev", post.MemberKey{Harness: "codex", Name: "nope"})
+	wantKind(t, "RemoveMember of a member that doesn't exist", err, post.NotFound)
+	_, err = s.RemoveMember(ctx, bob, "dev", post.MemberKey{Harness: "codex", Name: "opsb"})
+	wantKind(t, "RemoveMember of the start of a member", err, post.NotFound)
+	_, err = s.RemoveMember(ctx, bob, "nope", opsKey)
+	wantKind(t, "RemoveMember in a room that doesn't exist", err, post.NotFound)
+	_, err = s.RemoveMember(ctx, allBogus, "dev", opsKey)
+	wantKind(t, "RemoveMember by the harness all", err, post.Invalid)
+	if got := members(); !slices.Equal(got, []string{"codex/opsbot", "claude-code/95d3e5c1"}) {
+		t.Fatalf("members after refusals = %v", got)
+	}
+
+	// A person removes it, whoever carries it, and the request that waits
+	// for its messages answers at once that it carries none.
+	type result struct {
+		u   post.RoomUnread
+		err error
+	}
+	upto := int64(1)
+	must[post.Member](t)(s.Seen(ctx, ops, "dev", post.SeenRequest{Upto: &upto}))
+	held := make(chan result, 1)
+	go func() {
+		u, err := s.RoomUnread(ctx, ops, "dev", post.RoomUnreadRequest{Wait: 600})
+		held <- result{u, err}
+	}()
+	for i := 0; ; i++ {
+		if ms := must[[]post.Member](t)(s.Members(ctx, "dev")); ms[0].Waiting {
+			break
+		}
+		if i == 1000 {
+			t.Fatal("never waiting")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	m, err := s.RemoveMember(ctx, bob, "dev", opsKey)
+	if err != nil || m.Member != "codex/opsbot" || m.Carrier != "codex/019a2b3c@gpu" || m.Cursor != 1 {
+		t.Errorf("RemoveMember = %+v, %v", m, err)
+	}
+	select {
+	case r := <-held:
+		wantKind(t, "the held request of a removed member", r.err, post.NotFound)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the held request of a removed member didn't answer")
+	}
+	if got := members(); !slices.Equal(got, []string{"claude-code/95d3e5c1"}) {
+		t.Errorf("members after removing = %v", got)
+	}
+	_, err = s.RoomUnread(ctx, ops, "dev", post.RoomUnreadRequest{})
+	wantKind(t, "RoomUnread of a removed member", err, post.NotFound)
+	_, err = s.Seen(ctx, ops, "dev", post.SeenRequest{Upto: &upto})
+	wantKind(t, "Seen of a removed member", err, post.NotFound)
+	_, err = s.RemoveMember(ctx, bob, "dev", opsKey)
+	wantKind(t, "RemoveMember again", err, post.NotFound)
+	// Its carrier acts as itself again, displaced by no one.
+	if a := must[post.RoomActor](t)(s.ResolveRoom(ctx, "dev", ops)); a.Member || a.Displaced != "" || a.Identity != ops {
+		t.Errorf("the carrier of a removed member resolves as %+v", a)
+	}
+
+	// @all no longer reaches it; joining again starts anew, past what was
+	// said meanwhile.
+	said := say(t, s, alice, "dev", "@all two")
+	if _, got, _ := roomUnreadIDs(t, s, claude, "dev", false); !slices.Equal(got, []int64{1, said.ID}) {
+		t.Errorf("unread of the member that stays = %v", got)
+	}
+	if again := join(t, s, ops, "dev", "opsbot"); again.Cursor != said.ID {
+		t.Errorf("the member joined again = %+v", again)
+	}
+	if _, got, _ := roomUnreadIDs(t, s, ops, "dev", false); len(got) != 0 {
+		t.Errorf("unread of the member joined again = %v", got)
+	}
+	// A person removes its own member, too.
+	join(t, s, bob, "dev", "")
+	if m, err := s.RemoveMember(ctx, bob, "dev", post.MemberKey{Harness: "human", Name: "bob"}); err != nil || m.Member != "human/bob" {
+		t.Errorf("RemoveMember of the person's own = %+v, %v", m, err)
+	}
+}
+
 func TestRoomPresence(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()

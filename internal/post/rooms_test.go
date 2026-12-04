@@ -141,3 +141,51 @@ func TestRoomActor(t *testing.T) {
 		t.Errorf("a member's carrier may act: %v", a.MayAct())
 	}
 }
+
+func TestParseMember(t *testing.T) {
+	for in, want := range map[string]MemberKey{
+		"codex/ops":                 {"codex", "ops"},
+		"claude-code/95d3e5c1-1111": {"claude-code", "95d3e5c1-1111"},
+		"claude-code/95d3e5c1":      {"claude-code", "95d3e5c1"},
+		"human/alice":               {Person, "alice"},
+	} {
+		if got, err := ParseMember(in); err != nil || got != want || got.Full() != in {
+			t.Errorf("ParseMember(%q) = %v, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"", "codex", "codex/", "/ops", "Codex/ops", "codex/ops/x", "codex/o p", "codex/ops@gpu", "@codex/ops"} {
+		if _, err := ParseMember(in); KindOf(err) != Invalid {
+			t.Errorf("ParseMember(%q) = %v, want an Invalid error", in, err)
+		}
+	}
+}
+
+func TestFindMember(t *testing.T) {
+	members := []Member{
+		{Harness: "codex", Name: "ops"},
+		{Harness: "codex", Name: "ops-2"},
+		{Harness: "claude-code", Name: "95d3e5c1-1111"},
+		{Harness: "claude-code", Name: "95d3e5c1-2222"},
+		{Harness: "claude-code", Name: "723b30e3-0000"},
+	}
+	for _, c := range []struct{ in, want string }{
+		// A member exactly, though others start with it.
+		{"codex/ops", "codex/ops"},
+		// The one member of the harness that starts with it, as agora room
+		// who shortens sessions.
+		{"codex/ops-", "codex/ops-2"},
+		{"claude-code/723b30e3", "claude-code/723b30e3-0000"},
+		// None: as it is, for the server to refuse.
+		{"codex/nope", "codex/nope"},
+		{"antigravity/ops", "antigravity/ops"},
+	} {
+		got, err := FindMember("dev", members, MemberKey{Harness: strings.Split(c.in, "/")[0], Name: strings.Split(c.in, "/")[1]})
+		if err != nil || got.Full() != c.want {
+			t.Errorf("FindMember(%q) = %v, %v; want %s", c.in, got, err, c.want)
+		}
+	}
+	_, err := FindMember("dev", members, MemberKey{Harness: "claude-code", Name: "95d3e5c1"})
+	if KindOf(err) != Invalid || !strings.Contains(err.Error(), "claude-code/95d3e5c1-1111, claude-code/95d3e5c1-2222") {
+		t.Errorf("FindMember of a start of several = %v", err)
+	}
+}

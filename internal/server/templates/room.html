@@ -57,6 +57,12 @@
       <li class="member{{if .Present}} present{{end}}">
         <span class="person">{{.Icon}}<span class="name">{{.Harness}}<span class="sub">/{{.Short}}</span></span><span class="state">{{if .Present}}present{{else}}away{{end}}</span></span>
         <span class="seen">{{with .Via}}carried by {{.}} · {{end}}active <time datetime="{{.Active.ISO}}" title="{{.Active.Abs}}">{{.Active.Rel}}</time></span>
+        {{- if $.Forms}}
+        <form class="remove-member" action="/r/{{$.Room.ID}}/members/remove" method="post">
+          <input type="hidden" name="member" value="{{.Key}}">
+          <button type="submit" class="btn" title="Remove {{.Key}} from the room, with its cursor">Remove</button>
+        </form>
+        {{- end}}
       </li>
       {{- end}}
     </ul>

@@ -71,6 +71,48 @@ type MemberKey struct {
 // String returns the member as it is displayed, without a node.
 func (k MemberKey) String() string { return Short(k.Harness, k.Name) }
 
+// Full returns the member as HARNESS/NAME, its name in full.
+func (k MemberKey) Full() string { return k.Harness + "/" + k.Name }
+
+// ParseMember parses a room's member as a person names it to remove it,
+// HARNESS/NAME, NAME being a name or a session, or the start of one.
+func ParseMember(s string) (MemberKey, error) {
+	harness, name, _ := strings.Cut(s, "/")
+	if !ValidHarness(harness) || !ValidSession(name) {
+		return MemberKey{}, Errorf(Invalid, "invalid member %q: want HARNESS/NAME, as agora room who lists members, such as codex/ops", s)
+	}
+	return MemberKey{Harness: harness, Name: name}, nil
+}
+
+// FindMember returns the member of a room, of its members, that k names, as
+// api/cli.md's agora room leave --member says: k itself, if the room has it,
+// else the one member of k's harness whose name starts with k's, as
+// agora room who shortens sessions. It returns k when none does, for the
+// server to refuse, and fails when several do.
+func FindMember(room string, members []Member, k MemberKey) (MemberKey, error) {
+	var starts []MemberKey
+	for _, m := range members {
+		mk := MemberKey{Harness: m.Harness, Name: m.Name}
+		switch {
+		case mk == k:
+			return k, nil
+		case m.Harness == k.Harness && strings.HasPrefix(m.Name, k.Name):
+			starts = append(starts, mk)
+		}
+	}
+	switch len(starts) {
+	case 0:
+		return k, nil
+	case 1:
+		return starts[0], nil
+	}
+	names := make([]string, len(starts))
+	for i, m := range starts {
+		names[i] = m.Full()
+	}
+	return k, Errorf(Invalid, "%s starts several members of room %s, %s: name one of them in full", k.Full(), room, strings.Join(names, ", "))
+}
+
 // Said is the member whose messages a message is: its author, as a member.
 func (m Message) Said() MemberKey { return MemberKey{Harness: m.Harness, Name: m.Session} }
 

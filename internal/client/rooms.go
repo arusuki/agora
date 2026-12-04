@@ -63,6 +63,14 @@ func (c *Client) Leave(ctx context.Context, room string) (post.Member, error) {
 	return out, c.do(ctx, http.MethodDelete, roomPath(room, "/member"), nil, nil, &out)
 }
 
+// RemoveMember removes the member k of a room, whoever carries it, as agora
+// room leave --member does as a person.
+func (c *Client) RemoveMember(ctx context.Context, room string, k post.MemberKey) (post.Member, error) {
+	var out post.Member
+	p := roomPath(room, "/members/"+url.PathEscape(k.Harness)+"/"+url.PathEscape(k.Name))
+	return out, c.do(ctx, http.MethodDelete, p, nil, nil, &out)
+}
+
 // RoomUnread returns the unread messages of the member that the identity
 // carries in a room, marking nothing, or, with req.Wait, waits for them, as
 // Unread does for posts.

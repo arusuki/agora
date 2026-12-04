@@ -27,6 +27,9 @@ type RoomStore interface {
 	Members(ctx context.Context, room string) ([]post.Member, error)
 	Join(ctx context.Context, who post.Identity, room string, req post.JoinRequest) (post.Member, bool, error)
 	Leave(ctx context.Context, who post.Identity, room string) (post.Member, error)
+	// RemoveMember removes a room's member k, whoever carries it, as the
+	// person who.
+	RemoveMember(ctx context.Context, who post.Identity, room string, k post.MemberKey) (post.Member, error)
 	RoomUnread(ctx context.Context, who post.Identity, room string, req post.RoomUnreadRequest) (post.RoomUnread, error)
 	Seen(ctx context.Context, who post.Identity, room string, req post.SeenRequest) (post.Member, error)
 }
@@ -40,15 +43,17 @@ func (s *server) routeRoomAPI(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+r+"/members", s.apiMembers)
 	mux.HandleFunc("POST "+r+"/member", s.apiJoin)
 	mux.HandleFunc("DELETE "+r+"/member", s.apiLeave)
+	mux.HandleFunc("DELETE "+r+"/members/{harness}/{name}", s.apiRemoveMember)
 	mux.HandleFunc("POST "+r+"/unread", s.apiRoomUnread)
 	mux.HandleFunc("POST "+r+"/seen", s.apiSeen)
 	for path, allow := range map[string]string{
-		"/api/rooms":    "GET, HEAD, POST",
-		r + "/messages": "GET, HEAD, POST",
-		r + "/members":  "GET, HEAD",
-		r + "/member":   "POST, DELETE",
-		r + "/unread":   "POST",
-		r + "/seen":     "POST",
+		"/api/rooms":                    "GET, HEAD, POST",
+		r + "/messages":                 "GET, HEAD, POST",
+		r + "/members":                  "GET, HEAD",
+		r + "/member":                   "POST, DELETE",
+		r + "/members/{harness}/{name}": "DELETE",
+		r + "/unread":                   "POST",
+		r + "/seen":                     "POST",
 	} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Allow", allow)
@@ -254,6 +259,24 @@ func (s *server) apiLeave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m, err := s.Store.Leave(r.Context(), who, room)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (s *server) apiRemoveMember(w http.ResponseWriter, r *http.Request) {
+	room, who, ok := roomWriter(w, r)
+	if !ok {
+		return
+	}
+	k, err := post.ParseMember(r.PathValue("harness") + "/" + r.PathValue("name"))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	m, err := s.Store.RemoveMember(r.Context(), who, room, k)
 	if err != nil {
 		s.fail(w, err)
 		return
