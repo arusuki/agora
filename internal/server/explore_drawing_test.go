@@ -77,7 +77,7 @@ func (d drawing) maps(t *testing.T) []drawnTime {
 }
 
 func TestDrawingIsTheMaps(t *testing.T) {
-	var seen struct{ origins, words, named, posts, relations, on, steps, refs int }
+	var seen struct{ origins, words, named, posts, relations, on, steps, refs, forks, byNone int }
 	for board, c := range randomDrawings(t) {
 		d, err := drawingOf(c, func(s string) string { return "at " + s })
 		if err != nil {
@@ -127,6 +127,14 @@ func TestDrawingIsTheMaps(t *testing.T) {
 			for _, v := range got.Findings {
 				seen.steps += int(min(v.Step, 1))
 			}
+			for _, v := range got.Stages {
+				if !v.Main {
+					seen.forks++
+				}
+				if v.From != nil && v.From.At == 0 {
+					seen.byNone++
+				}
+			}
 			if diff := got.differs(m, c.Has()); diff != "" {
 				t.Fatalf("board %d at #%d: %s; the drawing has\n%+v\nthe map\n%+v", board, at, diff, got, m)
 			}
@@ -137,7 +145,7 @@ func TestDrawingIsTheMaps(t *testing.T) {
 		}
 	}
 	// Nothing of it was looked for in vain.
-	if seen.origins == 0 || seen.words == 0 || seen.posts == 0 || seen.relations == 0 || seen.on == 0 || seen.steps == 0 || seen.refs == 0 {
+	if seen.origins == 0 || seen.words == 0 || seen.posts == 0 || seen.relations == 0 || seen.on == 0 || seen.steps == 0 || seen.refs == 0 || seen.forks == 0 || seen.byNone == 0 {
 		t.Errorf("the boards lack something to look at: %+v", seen)
 	}
 }
@@ -155,6 +163,18 @@ func (d drawnMap) differs(m post.Map, has func(int64) bool) string {
 		v := d.Stages[i]
 		if v.ID != s.ID || v.Name != s.Name || v.Pending != s.Pending || !slices.Equal(v.Way, s.Way) || !slices.Equal(v.Off, s.Beginnings) || said(v.Text, s.Text, post.RefsIn(s.Text, 0, has)) != "" {
 			return fmt.Sprintf("stage %d", i)
+		}
+		if v.Main != s.Main || (v.From == nil) != (s.From == nil) {
+			return fmt.Sprintf("whether stage %d is on the main line, or goes on from one", i)
+		}
+		if f := s.From; f != nil {
+			var at int64
+			if f.Post != nil {
+				at = *f.Post
+			}
+			if *v.From != (drawnFrom{Stage: f.Stage, Step: f.Step, At: at}) {
+				return fmt.Sprintf("what stage %d goes on from: %+v, want %+v", i, *v.From, *f)
+			}
 		}
 	}
 	for i, s := range m.Steps {
@@ -526,5 +546,119 @@ func TestScript(t *testing.T) {
 	r := serve(t, post.Identity{}).get("/static/explore.js")
 	if r.status != 200 || !strings.HasPrefix(r.header.Get("Content-Type"), "text/javascript") || r.header.Get("Content-Security-Policy") != security || r.header.Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("the script is sent with %d %v", r.status, r.header)
+	}
+}
+
+// The drawing knows of each stage whether it is on the main line, and what
+// it goes on from, so that it draws forks off the main line where they go on
+// from, and of the end of a fork's way that it is also being done.
+func TestDrawingForks(t *testing.T) {
+	s := serve(t, post.Identity{})
+	ctx := context.Background()
+	for _, id := range []string{"a", "b", "c", "d", "e", "f"} {
+		s.stage(id, post.StageChange{})
+	}
+	for i, marks := range [][]string{
+		{"stage:a"},
+		{"stage:b", "succeed:#1", "status:active"},
+		{"stage:c", "succeed:#1"},
+		{"stage:d", "succeed:#3", "status:active"},
+		{"stage:e", "succeed:#2"},
+		{"stage:f"},
+	} {
+		id := s.thread(codex, fmt.Sprintf("Step %d", i+1), "x")
+		if _, err := s.store.SetStep(ctx, codex, "b", id, post.StepChange{Title: sp(fmt.Sprintf("Step %d", id))}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.mark(id, marks...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var d drawing
+	if err := json.Unmarshal([]byte(between(s.get("/b/b/explore").body, `id="map-data">`, "</script>")), &d); err != nil {
+		t.Fatal(err)
+	}
+	var lists [4][]int
+	for _, time := range d.maps(t) {
+		lists[0] = apply(lists[0], time.Stages)
+		lists[1] = apply(lists[1], time.Steps)
+	}
+	// The main line ends at d, as 4 is the last that is active, and goes
+	// back to a through c. b forks off a, e off b, and f, which began last,
+	// goes on from e at its end, by no origin.
+	want := map[string]string{
+		"a": `{"main":true}`,
+		"b": `{"from":{"stage":"a","step":1,"at":1}}`,
+		"c": `{"main":true,"from":{"stage":"a","step":1,"at":1}}`,
+		"d": `{"main":true,"from":{"stage":"c","step":3,"at":3}}`,
+		"e": `{"from":{"stage":"b","step":2,"at":2}}`,
+		"f": `{"from":{"stage":"e","step":5}}`,
+	}
+	for _, k := range lists[0] {
+		v := d.Stages[k]
+		got, err := json.Marshal(struct {
+			Main bool       `json:"main,omitempty"`
+			From *drawnFrom `json:"from,omitempty"`
+		}{v.Main, v.From})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != want[v.ID] {
+			t.Errorf("stage %s is %s, want %s", v.ID, got, want[v.ID])
+		}
+		delete(want, v.ID)
+	}
+	if len(want) > 0 {
+		t.Errorf("the drawing lacks the stages %v", want)
+	}
+	// b, a fork with a step that is active, says so at the end of its way,
+	// which the script marks it by while it is closed.
+	for _, k := range lists[1] {
+		v := d.Steps[k]
+		also := slices.ContainsFunc(v.Words, func(w drawnWord) bool { return w.Phrase == "also being done" })
+		if also != (v.ID == 2) {
+			t.Errorf("step %d says also being done: %v", v.ID, also)
+		}
+	}
+	raw, err := files.ReadFile("static/explore.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `w.p === 'also being done'`) {
+		t.Error("the script doesn't look for the words that mark a fork as being done")
+	}
+}
+
+// What the drawing's own files have outside ASCII. A character that the
+// page's fonts lack, wherever it is in the page, even hidden, makes every
+// layout of the drawing's texts look for a font that has it, and zooming
+// slower: a "⑂" in a button made each 2.8 ms slower. So an icon is drawn,
+// and a character that isn't among these is added only after measuring
+// zooming with it, in Edge on Windows, where the page's fonts are Segoe UI
+// and Microsoft YaHei.
+var drawingCharacters = map[string]string{
+	// Shown in the drawing's texts: in Segoe UI and in Microsoft YaHei.
+	"…": "the end of a shortened text", "−": "the switch that folds",
+	// Shown in the page around the drawing, as the page had them when
+	// zooming was measured at about 2 ms a layout, with the drawing of 0094.
+	"×": "the buttons that close", "’": "in sentences of the script", "▶": "playing", "❚": "pausing", "·": "between the counts",
+	"←": "the buttons that move", "↑": "", "→": "", "↓": "", "▸": "the lists' markers", "▾": "", "🖼": "the attachments' icon",
+	// Never shown: what is looked for in what people wrote.
+	"：": "the colon that a title is cut at", "，": "punctuation that stays with the word before", "、": "", "。": "", "；": "", "！": "", "？": "", "）": "", "”": "",
+}
+
+func TestDrawingCharacters(t *testing.T) {
+	for _, name := range []string{"static/explore.js", "static/style.css", "templates/explore.html"} {
+		raw, err := files.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			for _, r := range line {
+				if _, ok := drawingCharacters[string(r)]; r > 127 && !ok {
+					t.Errorf("%s:%d has %q (U+%04X), which the page's fonts may lack: draw it instead, or measure zooming with it first", name, i+1, r, r)
+				}
+			}
+		}
 	}
 }

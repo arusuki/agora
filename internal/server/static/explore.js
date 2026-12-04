@@ -8,7 +8,7 @@
 // == Computing ==
 const explore = (() => {
   const GAP = 56, AIR = 15, DOT = 8, LINE = 19, MOST = 8, BUDGET = 24;
-  const FONT = {stage: '700 20px', sentence: '400 14px', title: '500 15px', words: '400 13px', finding: '400 13.5px', sw: '600 13px', more: '500 13px'};
+  const FONT = {stage: '700 20px', sentence: '400 14px', title: '500 15px', words: '400 13px', finding: '400 13.5px', sw: '600 13px', more: '500 13px', fork: '600 13px'};
 
   // ---- The maps of the data ----
 
@@ -36,7 +36,7 @@ const explore = (() => {
     for (const k of l.steps) {
       const s = data.steps[k];
       G.steps.set(s.id, {key: 'n' + s.id, kind: 'step', id: s.id, now: s.id === time.now, title: s.title, text: s.text, pending: !!s.pending, named: !!s.named, types: s.types,
-        way: !!s.way, posts: s.posts, up: null, kids: [], joins: [], findings: [], stage: null, words: s.words, relations: s.relations, origins: s.origins, leads: [], back: [], on: s.on || 0, joinIDs: s.joins});
+        way: !!s.way, posts: s.posts, up: null, kids: [], joins: [], findings: [], stage: null, words: s.words, relations: s.relations, origins: s.origins, leads: [], back: [], on: s.on || 0, joinIDs: s.joins, pills: []});
     }
     for (const n of G.steps.values()) {
       n.up = G.steps.get(n.on) || null;
@@ -67,17 +67,27 @@ const explore = (() => {
     for (const k of l.stages) {
       const s = data.stages[k];
       const m = {key: 'm' + s.id, kind: 'stage', id: s.id, name: s.name || s.id || 'Without a stage', pending: !!s.pending, sentence: s.pending ? 'Not known yet' : text(s.text), text: s.text,
-        way: s.way.map(id => G.steps.get(id)).filter(Boolean), off: s.off.map(id => G.steps.get(id)).filter(Boolean), now: false};
+        way: s.way.map(id => G.steps.get(id)).filter(Boolean), off: s.off.map(id => G.steps.get(id)).filter(Boolean), now: false, main: !!s.main, from: s.from || null, forks: []};
       m.roots = [...m.way.filter(n => !n.up), ...m.off];
       const own = n => { n.stage = m; n.kids.forEach(own); };
       m.roots.forEach(own);
       G.stages.push(m);
     }
-    const measure = n => { n.size = 1 + n.kids.reduce((s, k) => s + measure(k), 0); n.leaves = [...n.findings, ...n.kids.flatMap(k => k.leaves)].sort(byType); return n.size; };
-    for (const m of G.stages) m.roots.forEach(measure);
-    const last = G.stages.at(-1);
+    // A stage off the main line is a fork of the one that it goes on from.
+    // While that one is open, the fork is a button that hangs on the step
+    // that it goes on from, after what hangs there.
+    for (const m of G.stages) {
+      const p = m.from && G.stages.find(x => x.id === m.from.stage);
+      if (!p || m.main) continue;
+      m.up = p;
+      p.forks.push(m);
+      m.pill = {key: 'k' + m.id, kind: 'more', fork: m, of: G.steps.get(m.from.step) || null, name: m.name, leaves: []};
+      if (m.pill.of) m.pill.of.pills.push(m.pill);
+    }
+    G.main = G.stages.filter(m => !m.up);
+    const last = G.main.at(-1);
     if (last && l.waiting.length) {
-      const w = G.waiting = {key: 'waiting', kind: 'step', id: 0, title: 'Waiting', text: [], types: [], way: false, up: null, kids: [], joins: [], posts: [], words: [], relations: [], origins: [], leads: [], back: [], stage: last, size: 1, pending: false};
+      const w = G.waiting = {key: 'waiting', kind: 'step', id: 0, title: 'Waiting', text: [], types: [], way: false, up: null, kids: [], joins: [], posts: [], words: [], relations: [], origins: [], leads: [], back: [], stage: last, size: 1, pending: false, pills: []};
       w.findings = l.waiting.map(k => things.get(k)).map(f => ({...f, key: 'w' + f.key, again: f, at: w}));
       w.leaves = w.findings;
       last.roots.push(w);
@@ -86,7 +96,16 @@ const explore = (() => {
       m.leaves = [...m.roots.flatMap(function all(n) { return [...n.findings.filter(() => n !== G.waiting), ...n.kids.flatMap(all)]; })].sort(byType);
       if (m === last && G.waiting) m.leaves = [...m.leaves, ...G.waiting.findings];
       m.now = m.roots.some(function has(n) { return n.id === time.now || n.kids.some(has); }) && time.now > 0;
+      // A fork that is also being done says so at the end of its way.
+      m.alive = !!m.up && m.way.length > 0 && m.way.at(-1).words.some(w => w.p === 'also being done');
     }
+    // A fork's button has the findings of the fork, and of its own forks,
+    // which aren't drawn while it is there; a step has those of the buttons
+    // that hang on it, as they are folded with it.
+    const forkLeaves = m => m.pill.leaves = [...m.leaves, ...m.forks.flatMap(forkLeaves)].sort(byType);
+    G.main.forEach(m => m.forks.forEach(forkLeaves));
+    const measure = n => { n.size = 1 + n.kids.reduce((s, k) => s + measure(k), 0); n.leaves = [...n.findings, ...n.kids.flatMap(k => k.leaves), ...n.pills.flatMap(p => p.leaves)].sort(byType); return n.size; };
+    for (const m of G.stages) m.roots.forEach(n => n !== G.waiting && measure(n));
     caption(G);
     return G;
   }
@@ -134,7 +153,7 @@ const explore = (() => {
     switch (o.kind) {
       case 'stage': return state.open === o.key ? start() : {...start(), open: o.key, folded: firstLook(o)};
       case 'sw': return {...state, folded: flip(state.folded, o.of.key)};
-      case 'more': return {...state, wide: flip(state.wide, o.of.key)};
+      case 'more': return o.fork ? press(state, o.fork) : {...state, wide: flip(state.wide, o.of.key)};
       case 'step': return {...state, shown: flip(state.shown, o.key)};
     }
     return state;
@@ -239,6 +258,9 @@ const explore = (() => {
       const base = o.cs.length ? -54 - (o.cs.length - 1) * 18 : -30;
       o.ly = o.ls.map((_, i) => base - (o.ls.length - 1 - i) * 24);
       o.top = Math.max(76, 24 - o.ly[0]);
+    } else if (o.fork) {
+      o.name = cut(width, o.fork.name, FONT.fork, 240);
+      o.w = width(o.name, FONT.fork);
     } else {
       o.w = width(o.name, FONT[o.kind]);
     }
@@ -248,7 +270,7 @@ const explore = (() => {
   const radius = n => n ? 4 + 8.4 * Math.sqrt(n) : 0;
   const rowWidth = (n, down = 1) => Math.ceil(n / down) * DOT;
   const after = n => bySide(n).reduce((s, k) => s + k.size, 0);
-  const under = n => bySide(n).flatMap(k => k.leaves);
+  const under = n => [...bySide(n), ...n.pills].flatMap(k => k.leaves);
   // marksOf are the findings that a step shows: one that says so if it has
   // none.
   const marksOf = n => n.findings.length ? n.findings : [n.none ||= {key: 'none' + n.key, kind: 'finding', type: '', name: 'No findings yet', text: [], post: n.id, at: n, empty: true}];
@@ -274,6 +296,7 @@ const explore = (() => {
     const downOf = n => n.way ? (shown.has(n.key) ? 30 + marksOf(n).length * 26 : 14) : n.low + (shown.has(n.key) ? 8 + marksOf(n).length * 26 : n.findings.length ? 15 : 0);
     const wideOf = o => {
       sz(o);
+      if (o.fork) return o.w + 38 + (o.leaves.length ? 10 + rowWidth(o.leaves.length, 3) : 0);
       if (o.kind === 'more') return o.w + 28 + (o.leaves.length ? 10 + rowWidth(o.leaves.length, 3) : 0);
       const is = shown.has(o.key), x = o.way ? -7 : 15;
       return Math.max(x + o.lw, x + o.cw, is ? x + (o.way ? o.lw + 25 : o.w1 + 28) : x + rowWidth(o.findings.length), is ? 36 + Math.max(...marksOf(o).map(f => width(f.name, FONT.finding))) : 0);
@@ -288,6 +311,8 @@ const explore = (() => {
         const many = ks.length > MOST + 1, first = many && !wide.has(n.key) ? ks.slice(0, MOST) : ks;
         for (const k of first) it.kids.push(tree(k, it));
         if (many) it.kids.push(more(n, ks, it));
+        // The buttons of the forks that go on from n hang on it after that.
+        for (const o of n.pills || []) { sz(o); const p = {o, parent: it, kids: []}; all.push(p); it.kids.push(p); }
         return it;
       };
       const more = (n, ks, parent) => {
@@ -341,6 +366,7 @@ const explore = (() => {
         it.pb = parent ? parent.key : from ? from.key : null;
         const on = parent || from;
         it.via = on && on.kind === 'step' && things.has('s' + on.key) ? 's' + on.key : null;
+        if (o.fork) return row(o.leaves, x + o.w + 44, y, 3);
         if (o.kind === 'more') {
           if (o.closed) row(o.leaves, x + o.w + 34, y, 3);
           if (!wide.has(o.of.key)) o.rest.forEach(r => hide(r, x, y));
@@ -383,12 +409,13 @@ const explore = (() => {
           take(bx - 14, bx + 40 + Math.max(...fs.map(f => width(f.name, FONT.finding))), 40 + fs.length * 26);
         } else row(n.findings, bx - 4, -18);
         const ks = bySide(n);
-        if (!ks.length) continue;
-        const span = folded.has(n.key) ? 66 + width('+' + after(n), FONT.sw) + rowWidth(under(n).length, 3) : 14;
-        const base = Math.max(30, floor(bx - 14, bx + span) + 14);
-        const s = toggle(n, bx, base);
-        take(bx - 14, bx + (folded.has(n.key) ? 40 + s.w + rowWidth(under(n).length, 3) : 14), base + 14);
-        if (folded.has(n.key)) continue;
+        if (ks.length) {
+          const span = folded.has(n.key) ? 66 + width('+' + after(n), FONT.sw) + rowWidth(under(n).length, 3) : 14;
+          const base = Math.max(30, floor(bx - 14, bx + span) + 14);
+          const s = toggle(n, bx, base);
+          take(bx - 14, bx + (folded.has(n.key) ? 40 + s.w + rowWidth(under(n).length, 3) : 14), base + 14);
+          if (folded.has(n.key)) continue;
+        } else if (!n.pills.length) continue;
         for (const b of branch(ks, n)) {
           const y = floor(bx - 14, bx + 44 + b.w) + AIR;
           place(b, bx + 44, y, n);
@@ -415,11 +442,11 @@ const explore = (() => {
       return {top, end: Math.max(end, last - 40), bot: Math.max(60, ...sky.map(s => s[2])), low: end, last};
     }
 
-    let x = 0;
-    G.stages.forEach((m, i) => {
+    // lay places the stage m at x, with what it has if it is open, and
+    // returns where the next one goes and its box.
+    const lay = (m, x, next) => {
       sz(m);
-      const open = state.open === m.key, next = G.stages[i + 1];
-      set(m, x, 0, 1, 1).prev = i ? G.stages[i - 1].key : null;
+      const open = state.open === m.key;
       const half = next ? sz(next).w / 2 : 0, x0 = x;
       let top = Math.max(76, m.top), bot, end;
       if (open) {
@@ -433,8 +460,49 @@ const explore = (() => {
         bot = 46 + 2 * radius(m.leaves.length);
         x += Math.max(320, (m.w + (next ? next.w : 0)) / 2 + 40);
       }
-      boxes.set(m.key, {x0: x0 - 130, x1: open ? Math.max(end, next ? x + 110 : 0) : Math.max(x0 + 130, end), y0: -top - 6, y1: bot, open, top});
+      return {x, box: {x0: x0 - 130, x1: open ? Math.max(end, next ? x + 110 : 0) : Math.max(x0 + 130, end), y0: -top - 6, y1: bot, open, top}};
+    };
+    let x = 0;
+    G.main.forEach((m, i) => {
+      const next = G.main[i + 1];
+      const it = set(m, x, 0, 1, 1);
+      it.prev = i ? G.main[i - 1].key : null;
+      const r = lay(m, x, next);
+      x = r.x;
+      boxes.set(m.key, r.box);
     });
+    // Each fork is on a line of its own below all that is above it, which
+    // leaves the stage that it goes on from, and opens along that line.
+    // While that stage is open, the fork is its button alone, and while that
+    // stage isn't drawn, nor is the fork. The main line's stages are gone
+    // through from its end, so that the forks of one are below those of the
+    // ones after it, whose lines go down to the right of its own.
+    const lanes = [];
+    const visit = m => m.forks.forEach(f => { lanes.push(f); visit(f); });
+    [...G.main].reverse().forEach(visit);
+    for (const m of lanes) {
+      const upper = things.get(m.up.key);
+      if (!upper || !upper.a || state.open === m.up.key) {
+        const pin = things.get(m.pill.key), on = m.pill.of && things.get(m.pill.of.key);
+        const p = pin && pin.a ? pin : on || upper || {x: 0, y: 0};
+        set(m, p.x, p.y, 0, 0);
+        for (const n of m.roots) hide(n, p.x, p.y);
+        m.leaves.forEach(f => things.has(f.key) || set(f, p.x, p.y, 0, 0));
+        continue;
+      }
+      sz(m);
+      const stem = upper.x + Math.max(17, radius(m.up.leaves.length)) + 18;
+      const first = items.length, mx = stem + Math.max(m.w / 2, radius(m.leaves.length), 40) + 30;
+      const it = set(m, mx, 0, 1, 1);
+      it.up = m.up.key;
+      it.stem = stem;
+      const {box} = lay(m, mx, null);
+      const under = [...boxes.values()].filter(b => b.x0 < box.x1 && box.x0 < b.x1 + 40).map(b => b.y1);
+      const dy = Math.max(upper.y + 40, ...under) + 34 - box.y0;
+      for (const t of items.slice(first)) t.y += dy;
+      box.y0 += dy; box.y1 += dy;
+      boxes.set(m.key, box);
+    }
     return {items, boxes};
   }
 
@@ -562,14 +630,14 @@ const explore = (() => {
       const s = o.types.map(t => G.typeOf(t).shape).find(t => t && t !== 'circle');
       b.ring.setAttribute('d', shapes[s] || circle(o.way ? 8 : 6.5));
       b.g.setAttribute('class', 'nd step' + (o.way ? ' way' : '') + (o.key === 'waiting' ? ' waiting' : '') + (o.id && !o.named ? ' bare' : '') + (o.pending ? ' pending' : ''));
-      b.link.setAttribute('class', o.way ? 'way' : 'side');
+      b.link.setAttribute('class', o.way ? 'way' + (o.stage && o.stage.up ? ' fork' : '') : 'side');
       b.g.setAttribute('aria-label', [o.title, ...o.cap].join(', '));
     } else if (k === 'stage') {
       rows(b.label, o.ls, 0, o.ly);
       rows(b.cap, o.cs, 0, o.cy);
       b.ring.setAttribute('d', circle(17));
-      b.g.setAttribute('class', 'nd stage');
-      b.g.setAttribute('aria-label', [o.name, o.sentence].filter(Boolean).join(', '));
+      b.g.setAttribute('class', 'nd stage' + (o.up ? ' fork' : ''));
+      b.g.setAttribute('aria-label', [o.name, o.sentence, o.alive ? 'also being done' : ''].filter(Boolean).join(', '));
     } else if (k === 'finding') {
       b.label.textContent = o.name;
       b.g.setAttribute('class', 'nd finding k-' + hue(o.type));
@@ -586,11 +654,16 @@ const explore = (() => {
       b.g.setAttribute('aria-label', `${c ? 'Unfold' : 'Fold'} the ${o.count} ${o.count === 1 ? 'step' : 'steps'} after ${o.of.title}`);
       b.g.setAttribute('aria-expanded', !c);
     } else {
+      // A fork's button has a fork drawn before its name, not a character:
+      // one that a font of the page lacks makes every layout of the texts
+      // look for a font that has it, which made zooming slower.
+      if (o.fork && !b.icon) b.icon = el('path', 'fork-ic', b.g, {d: 'M4 6V-6M4 1Q4 -4 12 -5'});
+      b.label.setAttribute('x', o.fork ? 18 : 8);
       b.label.textContent = o.name;
-      b.box.setAttribute('width', o.w + 28);
-      b.g.setAttribute('class', 'nd more');
+      b.box.setAttribute('width', o.w + (o.fork ? 38 : 28));
+      b.g.setAttribute('class', 'nd more' + (o.fork ? ' fork' + (o.fork.alive ? ' alive' : '') : ''));
       b.link.setAttribute('class', 'side');
-      b.g.setAttribute('aria-label', o.name);
+      b.g.setAttribute('aria-label', o.fork ? [o.fork.name, 'a stage that goes on from here', o.fork.alive ? 'also being done' : ''].filter(Boolean).join(', ') : o.name);
     }
   }
 
@@ -604,7 +677,7 @@ const explore = (() => {
       const b = bodyOf(it);
       b.used = true;
       b.tx = it.x; b.ty = it.y; b.ta = it.a; b.tl = it.l; b.tr = it.r;
-      b.pb = it.pb; b.via = it.via; b.joins = it.joins; b.prev = it.prev || null;
+      b.pb = it.pb; b.via = it.via; b.joins = it.joins; b.prev = it.prev || null; b.up = it.up || null; b.stem = it.stem;
     }
     for (const b of bodies.values()) {
       if (!b.used) { b.ta = 0; b.tl = 0; b.tr = 0; b.tx ??= b.x; b.ty ??= b.y; }
@@ -666,6 +739,7 @@ const explore = (() => {
       // What is done now is shown at the way's end, or at its stage while that is closed.
       const now = !!o.now && (b.kind === 'step' || !is);
       b.g.classList.toggle('now', now);
+      b.g.classList.toggle('alive', b.kind === 'stage' && !!o.alive && !is);
       if (b.pulse) b.pulse.style.display = now ? '' : 'none';
       if (b.kind === 'stage') {
         const R = is ? 0 : radius(o.leaves.length);
@@ -680,11 +754,17 @@ const explore = (() => {
       }
     }
     if (b.trunk) {
-      const p = bodies.get(b.prev);
-      b.trunk.style.display = p ? '' : 'none';
-      if (p) {
+      const p = bodies.get(b.prev), u = bodies.get(b.up);
+      b.trunk.style.display = p || u ? '' : 'none';
+      b.trunk.classList.toggle('fork', !!u);
+      if (u) {
+        // A fork's line leaves its stage to the right, and goes down beside
+        // that stage's findings.
+        const sx = u.x + (b.stem - u.tx), r = Math.max(0, Math.min(18, b.y - u.y - 10, b.x - 17 - sx));
+        put(b.trunk, 'd', `M${f1(u.x + 13)} ${f1(u.y + 11)}Q${f1(sx)} ${f1(u.y + 11)} ${f1(sx)} ${f1(u.y + 44)}V${f1(b.y - r)}q0 ${f1(r)} ${f1(r)} ${f1(r)}H${f1(b.x - 17)}`);
+      } else if (p) {
         const m = G.stages.find(s => s.key === b.prev), from = state.open === b.prev && m && m.way.length ? bodies.get(m.way.at(-1).key) : p;
-        put(b.trunk, 'd', `M${f1(from.x + (from === p ? 17 : 8))} 0H${f1(b.x - 17)}`);
+        put(b.trunk, 'd', `M${f1(from.x + (from === p ? 17 : 8))} ${f1(b.y)}H${f1(b.x - 17)}`);
       }
       return;
     }
@@ -697,7 +777,10 @@ const explore = (() => {
     const left = b.x - (b.kind === 'finding' ? 5 : b.kind === 'more' ? 6 : b.kind === 'sw' ? (o.closed ? 12 : o.one ? 0 : 8.5) : 8);
     if (b.kind === 'finding') put(b.link, 'd', o.empty ? '' : `M${f1(p.x)} ${f1(p.y + 7)}C${f1(p.x)} ${f1(b.y)} ${f1(p.x)} ${f1(b.y)} ${f1(left)} ${f1(b.y)}`);
     else if (b.kind === 'sw') put(b.link, 'd', p.o.way ? `M${f1(p.x)} ${f1(p.y + 8)}V${f1(Math.max(p.y + 8, b.y - (o.closed ? 13 : o.one ? 0 : 8.5)))}` : `M${f1(Math.min(p.x + (p.e || 0), left))} ${f1(p.y)}H${f1(left)}`);
-    else if (o.way) put(b.link, 'd', `M${f1(p.x + (p.kind === 'stage' ? 17 : 8))} 0H${f1(b.x - 8)}`);
+    else if (o.way) put(b.link, 'd', `M${f1(p.x + (p.kind === 'stage' ? 17 : 8))} ${f1(b.y)}H${f1(b.x - 8)}`);
+    // A fork's button on a step besides the way that nothing else hangs on
+    // goes on from the end of its title, as its switch would.
+    else if (o.fork && !p.o.way && !bodies.get(b.via)) put(b.link, 'd', `M${f1(Math.min(p.x + (p.e || 0), left))} ${f1(p.y)}H${f1(left)}`);
     else {
       const v = bodies.get(b.via) || p, g = v.x, dy = b.y - v.y, q = dy < 0 ? -1 : 1;
       const c = v.kind === 'stage' ? 17 : v.kind === 'sw' ? v.o.one ? 0 : 8.5 : side === 1 ? 0 : 8.5;
@@ -750,8 +833,8 @@ const explore = (() => {
       b.e += (te - b.e) * e;
     }
     for (const b of bodies.values()) {
-      const p = bodies.get(b.pb), v = bodies.get(b.via), pr = bodies.get(b.prev);
-      if (hot.has(b) || hot.has(p) || hot.has(v) || hot.has(pr) || (b.joins || []).some(k => hot.has(bodies.get(k))) || pr && wayOf(pr).some(k => hot.has(bodies.get(k)))) paint(b);
+      const p = bodies.get(b.pb), v = bodies.get(b.via), pr = bodies.get(b.prev), up = bodies.get(b.up);
+      if (hot.has(b) || hot.has(p) || hot.has(v) || hot.has(pr) || hot.has(up) || (b.joins || []).some(k => hot.has(bodies.get(k))) || pr && wayOf(pr).some(k => hot.has(bodies.get(k)))) paint(b);
     }
     move(t, dt);
     if (!busy && lock && cam.k === lock.k) lock = null;
@@ -880,9 +963,37 @@ const explore = (() => {
     else act(b.o);
   }
 
+  // A fork's button opens the fork in its place, under the pointer, and a
+  // click there brings the button back to where it was. forkBack is what
+  // that click goes back to.
+  let forkBack = null;
+  function swap(from, next, to, dx = 0, dy = 0) {
+    const l = hold(bodies.get(from));
+    closeCard();
+    tip.hidden = true;
+    state = next;
+    $('draw-how').hidden = state.open === '';
+    settle();
+    lock = {b: bodies.get(to), sx: l.sx, sy: l.sy, dx, dy, k: cam.k};
+    wake();
+    return l;
+  }
+
   // act does what a click on a thing does. Whatever it does, the same click
   // takes back.
   function act(o) {
+    if (o.fork) {
+      const back = {key: o.fork.key, pill: o.key, state};
+      const l = swap(o.key, explore.press(state, o), o.fork.key);
+      forkBack = {...back, dx: l.dx, dy: l.dy};
+      return;
+    }
+    if (o.kind === 'stage' && forkBack && forkBack.key === o.key && state.open === o.key) {
+      const back = forkBack;
+      forkBack = null;
+      return swap(o.key, back.state, back.pill, back.dx, back.dy);
+    }
+    forkBack = null;
     tip.hidden = true;
     if (o.kind === 'finding') {
       if (o.empty) return;
@@ -912,6 +1023,7 @@ const explore = (() => {
   function closeCard() { card.hidden = true; card.of = ''; }
 
   function collapse() {
+    forkBack = null;
     state = explore.start();
     closeCard();
     $('draw-how').hidden = true;
@@ -920,6 +1032,7 @@ const explore = (() => {
   }
 
   function reveal(n, shown) {
+    forkBack = null;
     state = explore.reveal(state, n, shown);
     $('draw-how').hidden = false;
     settle();
@@ -1029,6 +1142,7 @@ const explore = (() => {
     let head = o.title || o.name, body = [], foot = '';
     if (o.kind === 'finding') { body = o.text; foot = `${G.typeOf(o.type).name}   #${o.post}` + (o.again && o.again.at ? `   in ${o.again.at.title}` : ''); }
     else if (o.kind === 'sw') { head = `${o.closed ? 'Unfold' : 'Fold'} the ${o.count} ${o.count === 1 ? 'step' : 'steps'} after it`; body = o.closed ? [{t: explore.bySide(o.of).map(k => k.title).slice(0, 5).join(', ')}] : []; foot = tally(o.leaves); }
+    else if (o.fork) { head = o.fork.name; body = o.fork.sentence ? [{t: o.fork.sentence}] : []; foot = 'A stage that goes on from here' + (o.fork.alive ? ', also being done' : ''); }
     else if (o.kind === 'more') { body = [{t: o.rest.map(h => h.title).slice(0, 6).join(', ')}]; foot = tally(o.leaves); }
     else { body = o.kind === 'stage' ? (o.sentence ? [{t: o.sentence}] : []) : o.pending ? [{t: 'What came of it isn’t known yet.'}] : o.text; foot = tally(o.kind === 'stage' ? o.leaves : o.findings); }
     tip.replaceChildren(ht('b', '', head), ht('span', '', body.map(p => p.t).join('')), ht('small', '', foot));
@@ -1076,6 +1190,7 @@ const explore = (() => {
   function see(i) {
     at = Math.max(0, Math.min(last, i));
     G = explore.model(data, at);
+    forkBack = null;
     if (state.open && !G.stages.some(m => m.key === state.open)) state = explore.start();
     settle();
     const p = data.posts[at];
@@ -1225,7 +1340,7 @@ const explore = (() => {
     arrange();
     ready = true;
     for (const b of bodies.values()) {
-      if (b.kind === 'stage') Object.assign(b, {x: b.tx, y: 0, a: 1, l: 1});
+      if (b.kind === 'stage') Object.assign(b, {x: b.tx, y: b.ty, a: b.ta, l: b.tl});
       else if (b.kind === 'finding') { const i = G.stages.indexOf(b.o.at && b.o.at.stage); b.go = calm.matches ? 0 : performance.now() + 120 + Math.max(0, i) * 150 + Math.random() * 240; }
     }
     $('draw-time').value = at;

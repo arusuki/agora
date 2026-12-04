@@ -61,6 +61,18 @@ type drawnStage struct {
 	// Way are its way's steps, and Off the beginnings off it.
 	Way []int64 `json:"way"`
 	Off []int64 `json:"off"`
+	// Main is whether it is on the main line, and From what it goes on from,
+	// or nil for the first stage.
+	Main bool       `json:"main,omitempty"`
+	From *drawnFrom `json:"from,omitempty"`
+}
+
+// drawnFrom is where a stage goes on from: a stage, at one of its steps, by
+// an origin at the post At, or by none if that is 0.
+type drawnFrom struct {
+	Stage string `json:"stage"`
+	Step  int64  `json:"step"`
+	At    int64  `json:"at,omitempty"`
 }
 
 type drawnStep struct {
@@ -135,7 +147,7 @@ func drawingOf(x post.Exploration, stamp func(string) string) (drawing, error) {
 	for _, m := range maps {
 		var is [4][]int
 		for _, s := range m.Stages {
-			is[0] = append(is[0], stages.index(s.ID, drawnStage{s.ID, s.Name, pieces(s.Text, 0, has), s.Pending, s.Way, s.Beginnings}))
+			is[0] = append(is[0], stages.index(s.ID, drawStage(s, has)))
 		}
 		for _, s := range m.Steps {
 			is[1] = append(is[1], steps.index(s.ID, drawStep(s, has)))
@@ -183,6 +195,17 @@ func mapsOf(x post.Exploration) ([]post.Map, error) {
 		}
 	}
 	return maps, nil
+}
+
+func drawStage(s post.MapStage, has func(int64) bool) drawnStage {
+	v := drawnStage{ID: s.ID, Name: s.Name, Text: pieces(s.Text, 0, has), Pending: s.Pending, Way: s.Way, Off: s.Beginnings, Main: s.Main}
+	if f := s.From; f != nil {
+		v.From = &drawnFrom{Stage: f.Stage, Step: f.Step}
+		if f.Post != nil {
+			v.From.At = *f.Post
+		}
+	}
+	return v
 }
 
 func drawStep(s post.MapStep, has func(int64) bool) drawnStep {
