@@ -202,6 +202,41 @@ version 8, as 0078 changed them for version 4.
   (openai/codex#56914). Codex wasn't installed here; not yet checked on a
   machine that has it.
 
+## Background: Codex, checked on a Mac (2026-12-05, Codex CLI 0.173.0, macOS 15.7.3 arm64)
+
+With agora `v0.8.1-0.20261204224201-cab21dbc2372` (0109), a server of its
+own, and a Codex TUI started with
+`-c sandbox_workspace_write.network_access=true`, whose join ran in another
+terminal as `agora room join dev --name ops --as codex/THREAD --deliver
+codex --session THREAD`:
+
+- `codex queue --help` has `--thread`, `--message`, and `--resume`; a
+  queued message to an idle thread started a turn about 5 to 6 s after
+  `codex queue` returned 0. Codex shows it as an ordinary input line, as if
+  the user had typed it: only the envelope's first line tells it apart.
+- The thread's reply, `agora room say` from its sandbox, was the member's,
+  `codex/ops … via codex/01a2434b`, with the thread's model; it wasn't
+  delivered back. A message that mentions nobody wasn't delivered; `@all`
+  was, with it under `Earlier:`; two messages said within 0.04 s went in
+  one envelope.
+- With the board skill alone installed, the first request from
+  `human/tester` was answered with a question to the user, as the skill
+  asks for requests that the user didn't make; once the user said that
+  `human/tester` was them, the thread replied without asking.
+- A busy thread got the envelope after its turn ended, without
+  interrupting it; `codex queue` returned at once, so join marked it
+  delivered within about 3 s.
+- With the TUI closed, `codex queue` without `--resume` still returned 0
+  and join marked it delivered; reopening the thread with `codex resume`
+  took it up by itself about 7 s later. With `--resume`, the closed thread
+  ran a turn without the TUI, about 5 s after queuing, and replied. That
+  turn didn't have the terminal's environment: an older agora earlier on
+  `PATH` answered `unknown command "room"` until the thread found the
+  test's own. The agora on `PATH` is what threads woken this way run.
+- An interrupted turn (Esc) paused queued sending, as openai/codex#56914
+  says: the envelope queued after it, already marked delivered, waited
+  until the user typed something, and was taken up right after that turn.
+
 Follow-ups: 0102 implements rooms, their API, and their commands, with
 `--deliver print`, and adds `internal/store/testdata/schema-7.sql` with an
 upgrade test from agora v0.8.0, as implementation tasks have done for
