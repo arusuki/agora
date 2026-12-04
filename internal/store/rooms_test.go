@@ -568,6 +568,58 @@ func TestRoomWait(t *testing.T) {
 	}
 }
 
+func TestRoomWaitGoneWhileBusy(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	room(t, s, "dev")
+	join(t, s, ops, "dev", "ops")
+	empty := func(what string, u post.RoomUnread, err error) {
+		t.Helper()
+		if err != nil || len(u.Messages) != 0 || u.Messages == nil {
+			t.Errorf("%s = %+v, %v", what, u, err)
+		}
+	}
+
+	// A request that is gone before it reads answers with nothing.
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	u, err := s.RoomUnread(gone, ops, "dev", post.RoomUnreadRequest{Wait: 30})
+	empty("held request already gone", u, err)
+
+	// So does one that goes while it renews its member, its time up.
+	gone, cancel = context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		u   post.RoomUnread
+		err error
+	}
+	got := make(chan result, 1)
+	go func() {
+		u, err := s.RoomUnread(gone, ops, "dev", post.RoomUnreadRequest{Wait: 2})
+		got <- result{u, err}
+	}()
+	for i := 0; ; i++ {
+		if waiting, _ := s.presence.state(memberCarrierKey("dev", ops.Harness, ops.Session), s.clock()); waiting {
+			break
+		}
+		if i == 1000 {
+			t.Fatal("never waiting")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	queued := s.db.Stats().WaitCount
+	release := takeConn(t, s)
+	untilQueued(t, s, queued)
+	cancel()
+	select {
+	case r := <-got:
+		empty("held request gone while renewing", r.u, r.err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the held request outlived its request")
+	}
+	release()
+}
+
 func TestRoomPresence(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()

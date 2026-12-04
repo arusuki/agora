@@ -140,6 +140,63 @@ func TestWaitReturnsWhenDone(t *testing.T) {
 	}
 }
 
+// takeConn takes the store's one connection, so that whatever it does next waits
+// for it, until the function that it returns.
+func takeConn(t *testing.T, s *Store) func() {
+	t.Helper()
+	conn, err := s.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() { _ = conn.Close() }
+}
+
+// untilQueued returns once a request has waited for the store's connection
+// since it had waited queued times.
+func untilQueued(t *testing.T, s *Store, queued int64) {
+	t.Helper()
+	for range 1000 {
+		if s.db.Stats().WaitCount > queued {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("nothing waited for the store")
+}
+
+func TestWaitGoneWhileBusy(t *testing.T) {
+	s, _ := open(t)
+	ctx := context.Background()
+	claimAs(t, s, ctx, sessA, "e2e", false)
+
+	// A request that is gone before it reads answers with nothing.
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	u, err := s.Unread(gone, sessA, "b", post.UnreadRequest{ToMe: true, Wait: 30})
+	if err != nil || len(u.Posts) != 0 || u.Posts == nil || u.Edited == nil {
+		t.Errorf("wait of a request already gone = %+v, %v", u, err)
+	}
+
+	// So does one that goes while it renews its name, its time up.
+	gone, cancel = context.WithCancel(ctx)
+	defer cancel()
+	got := waitFor(s, gone, sessA, post.UnreadRequest{ToMe: true, Wait: 2})
+	untilWaiting(t, s, "claude-code/e2e")
+	queued := s.db.Stats().WaitCount
+	release := takeConn(t, s)
+	untilQueued(t, s, queued)
+	cancel()
+	select {
+	case u := <-got:
+		if len(u.Posts) != 0 || u.Posts == nil {
+			t.Errorf("wait gone while renewing = %+v", u)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("wait didn't return once its context was done")
+	}
+	release()
+}
+
 func TestWaitRefusals(t *testing.T) {
 	s, _ := open(t)
 	ctx := context.Background()

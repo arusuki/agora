@@ -73,10 +73,18 @@ func (w *waits) waiting(board, harness, session string) bool {
 	return w.carriers[carrierKey(board, harness, session)] > 0
 }
 
+// requestGone reports whether err failed a request that waits because the request
+// is gone, or the server shuts down: ctx is done. Such a request answers
+// with nothing, as when its time is up.
+func requestGone(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() != nil
+}
+
 // wait is Unread with req.Wait: it returns what Unread would, marking
 // nothing, once there is something, or nothing once req.Wait seconds are
-// over or ctx is done. While it waits for a session that carries a name,
-// the name is waiting, and its last activity is renewed.
+// over or ctx is done, even while it reads or renews. While it waits for a
+// session that carries a name, the name is waiting, and its last activity
+// is renewed.
 func (s *Store) wait(ctx context.Context, who post.Identity, board string, req post.UnreadRequest) (post.Unread, error) {
 	over := time.NewTimer(time.Duration(req.Wait) * time.Second)
 	defer over.Stop()
@@ -89,6 +97,9 @@ func (s *Store) wait(ctx context.Context, who post.Identity, board string, req p
 	for {
 		changed := s.changes()
 		u, a, err := s.unread(ctx, who, board, req, false)
+		if requestGone(ctx, err) {
+			return post.Unread{NewReader: newReader, Posts: []post.Post{}, Edited: []post.Post{}}, nil
+		}
 		if err != nil {
 			return u, err
 		}
@@ -108,11 +119,18 @@ func (s *Store) wait(ctx context.Context, who post.Identity, board string, req p
 		select {
 		case <-changed:
 		case <-renew.C:
-			if err := s.renew(ctx, board, a); err != nil {
+			err := s.renew(ctx, board, a)
+			if requestGone(ctx, err) {
+				return u, nil
+			}
+			if err != nil {
 				return u, err
 			}
 		case <-over.C:
-			return u, s.renew(ctx, board, a)
+			if err := s.renew(ctx, board, a); err != nil && !requestGone(ctx, err) {
+				return u, err
+			}
+			return u, nil
 		case <-ctx.Done():
 			return u, nil
 		}

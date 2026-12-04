@@ -649,8 +649,8 @@ func (s *Store) RoomUnread(ctx context.Context, who post.Identity, room string, 
 
 // roomWait is RoomUnread with req.Wait: it returns what RoomUnread would
 // once there is something, or nothing once req.Wait seconds are over or ctx
-// is done. While it waits, its member is waiting and present, and its last
-// activity is renewed.
+// is done, even while it reads or renews. While it waits, its member is
+// waiting and present, and its last activity is renewed.
 func (s *Store) roomWait(ctx context.Context, who post.Identity, room string, req post.RoomUnreadRequest) (post.RoomUnread, error) {
 	over := time.NewTimer(time.Duration(req.Wait) * time.Second)
 	defer over.Stop()
@@ -662,8 +662,7 @@ func (s *Store) roomWait(ctx context.Context, who post.Identity, room string, re
 	for {
 		changed := s.roomWaits.changes()
 		u, a, err := s.roomUnread(ctx, who, room, req.All)
-		if err != nil && ctx.Err() != nil {
-			// The request is gone: it answers with nothing.
+		if requestGone(ctx, err) {
 			return post.RoomUnread{Room: room, Messages: []post.Message{}, Earlier: []post.Message{}}, nil
 		}
 		if err != nil || len(u.Messages) > 0 {
@@ -679,11 +678,18 @@ func (s *Store) roomWait(ctx context.Context, who post.Identity, room string, re
 		select {
 		case <-changed:
 		case <-renew.C:
-			if err := s.tx(ctx, func(tx *sql.Tx) error { return s.renewMember(ctx, tx, a) }); err != nil {
+			err := s.tx(ctx, func(tx *sql.Tx) error { return s.renewMember(ctx, tx, a) })
+			if requestGone(ctx, err) {
+				return u, nil
+			}
+			if err != nil {
 				return u, err
 			}
 		case <-over.C:
-			return u, s.tx(ctx, func(tx *sql.Tx) error { return s.renewMember(ctx, tx, a) })
+			if err := s.tx(ctx, func(tx *sql.Tx) error { return s.renewMember(ctx, tx, a) }); err != nil && !requestGone(ctx, err) {
+				return u, err
+			}
+			return u, nil
 		case <-ctx.Done():
 			return u, nil
 		}
