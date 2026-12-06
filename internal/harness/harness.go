@@ -1,8 +1,8 @@
 // Package harness delivers a text into an agent's harness: the inbox socket
-// of a running Claude Code session, a Codex thread's queue, or standard
-// output. It also brings back a Claude Code session that isn't running, by
-// respawning or resuming it in the background, so that its inbox can be
-// delivered to. It knows nothing
+// of a running Claude Code session, a Codex thread's queue, an Antigravity
+// conversation's language server, or standard output. It also brings back a
+// Claude Code session that isn't running, by respawning or resuming it in
+// the background, so that its inbox can be delivered to. It knows nothing
 // of what the text is: the caller, which hands it each one, picks the
 // deliverer, and passes in everything the deliverer needs, so that nothing
 // here reads the process's environment.
@@ -28,6 +28,7 @@ var ErrNotRunning = errors.New("harness: session not running")
 var (
 	_ Deliverer = ClaudeInbox{}
 	_ Deliverer = CodexQueue{}
+	_ Deliverer = AntigravitySend{}
 	_ Deliverer = Print{}
 )
 

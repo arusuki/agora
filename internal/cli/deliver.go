@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -37,12 +38,15 @@ func (c *ctx) delivery(stdout io.Writer) (delivery, error) {
 		return c.claudeDelivery(c.o.session)
 	case "codex":
 		return c.codexDelivery(c.o.session)
+	case "antigravity":
+		return c.antigravityDelivery(c.o.session)
 	}
-	return delivery{}, usagef("invalid --deliver %q: want auto, print, claude-code, or codex", c.o.deliver)
+	return delivery{}, usagef("invalid --deliver %q: want auto, print, claude-code, codex, or antigravity", c.o.deliver)
 }
 
-// autoDelivery chooses the first of claude-code, codex, and print that
-// applies. When it chooses print, its why says what kept it from the others.
+// autoDelivery chooses the first of claude-code, codex, antigravity, and
+// print that applies. When it chooses print, its why says what kept it from
+// the others.
 func (c *ctx) autoDelivery(stdout io.Writer) (delivery, error) {
 	var notClaude string
 	switch self := c.env.Getenv("CLAUDE_CODE_SESSION_ID"); {
@@ -71,8 +75,26 @@ func (c *ctx) autoDelivery(stdout io.Writer) (delivery, error) {
 	default:
 		return c.codexDelivery(thread)
 	}
+
+	conv := c.o.session
+	if conv == "" {
+		conv = c.env.Getenv("ANTIGRAVITY_CONVERSATION_ID")
+	}
+	var notAntigravity string
+	switch {
+	case who.Harness != "antigravity":
+		notAntigravity = "the identity's harness isn't antigravity"
+	case c.env.Getenv("ANTIGRAVITY_LS_ADDRESS") == "":
+		notAntigravity = "ANTIGRAVITY_LS_ADDRESS isn't set"
+	case c.env.Getenv("ANTIGRAVITY_CSRF_TOKEN") == "":
+		notAntigravity = "ANTIGRAVITY_CSRF_TOKEN isn't set"
+	case conv == "":
+		notAntigravity = "no Antigravity conversation is known: --session or ANTIGRAVITY_CONVERSATION_ID gives one"
+	default:
+		return c.antigravityDelivery(conv)
+	}
 	return delivery{Deliverer: harness.Print{W: stdout}, mode: "print",
-		why: "not claude-code: " + notClaude + "; not codex: " + notCodex}, nil
+		why: "not claude-code: " + notClaude + "; not codex: " + notCodex + "; not antigravity: " + notAntigravity}, nil
 }
 
 // codexDelivery delivers into the Codex thread, else CODEX_THREAD_ID, with
@@ -85,6 +107,44 @@ func (c *ctx) codexDelivery(thread string) (delivery, error) {
 		return delivery{}, errors.New("--deliver codex needs a thread: pass --session ID or set CODEX_THREAD_ID")
 	}
 	return delivery{Deliverer: harness.CodexQueue{Program: c.env.CodexProgram, Thread: thread, Resume: c.o.resume}, mode: "codex"}, nil
+}
+
+// antigravityDelivery delivers into the Antigravity conversation conv, else
+// ANTIGRAVITY_CONVERSATION_ID, through its running language server with agy
+// agentapi send-message.
+func (c *ctx) antigravityDelivery(conv string) (delivery, error) {
+	if c.o.set["resume"] {
+		return delivery{}, usagef("--resume isn't for --deliver antigravity: Antigravity has no background resume, and its language server already wakes saved conversations")
+	}
+	if conv == "" {
+		conv = c.env.Getenv("ANTIGRAVITY_CONVERSATION_ID")
+	}
+	if conv == "" {
+		return delivery{}, errors.New("--deliver antigravity needs a conversation: pass --session ID or set ANTIGRAVITY_CONVERSATION_ID")
+	}
+	addr := c.env.Getenv("ANTIGRAVITY_LS_ADDRESS")
+	if addr == "" {
+		return delivery{}, errors.New("--deliver antigravity needs ANTIGRAVITY_LS_ADDRESS, which Antigravity gives the commands of its session: run join from an Antigravity session")
+	}
+	token := c.env.Getenv("ANTIGRAVITY_CSRF_TOKEN")
+	if token == "" {
+		return delivery{}, errors.New("--deliver antigravity needs ANTIGRAVITY_CSRF_TOKEN, which Antigravity gives the commands of its session: run join from an Antigravity session")
+	}
+	program := c.env.AgyProgram
+	if program == "" {
+		if exe := c.env.Getenv("ANTIGRAVITY_AGENTAPI_EXE"); filepath.IsAbs(exe) {
+			program = exe
+		}
+	}
+	return delivery{
+		Deliverer: harness.AntigravitySend{
+			Program:      program,
+			Conversation: conv,
+			Address:      addr,
+			Token:        token,
+		},
+		mode: "antigravity",
+	}, nil
 }
 
 // claudeDelivery delivers into the Claude Code session with id session, or,

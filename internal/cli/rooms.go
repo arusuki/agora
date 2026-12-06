@@ -33,7 +33,7 @@ var roomCommand = command{
 	run:     runRoom, positional: -1,
 	flags: func(fs *flag.FlagSet, o *opts) {
 		fs.StringVar(&o.name, "name", "", "join as `NAME` of the identity's harness rather than as the identity")
-		fs.StringVar(&o.deliver, "deliver", "auto", "deliver with `MODE`: auto, print, claude-code, or codex")
+		fs.StringVar(&o.deliver, "deliver", "auto", "deliver with `MODE`: auto, print, claude-code, codex, or antigravity")
 		fs.StringVar(&o.session, "session", "", "the harness's session `ID` to deliver to")
 		fs.BoolVar(&o.all, "all", false, "deliver every message but the member's own, not only those that reach it")
 		fs.BoolVar(&o.resume, "resume", false, "resume a session that isn't running to deliver to it")

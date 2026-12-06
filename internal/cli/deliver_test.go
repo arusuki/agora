@@ -23,17 +23,19 @@ import (
 	"github.com/zlcwwhq/agora/internal/testdir"
 )
 
-// The test binary doubles as the fake claude and codex that join runs, as
-// harness' tests do, so that the tests need no shell and no other executable,
-// and run alike on Linux, macOS, and Windows. A run with fakeEnv set is the
-// fake: it appends its arguments, as a JSON array on a line, to the file that
-// argsEnv names, writes stdoutEnv to its standard output and stderrEnv to its
-// standard error, and exits with the status of exitEnv. As claude agents, it
-// writes agentsEnv to its standard output, and exits with 0; as claude
-// respawn, it exits with the status of respawnExitEnv.
+// The test binary doubles as the fake claude, codex, and agy that join runs,
+// as harness' tests do, so that the tests need no shell and no other
+// executable, and run alike on Linux, macOS, and Windows. A run with fakeEnv
+// set is the fake: it appends its arguments, as a JSON array on a line, to the
+// file that argsEnv names, writes stdoutEnv to its standard output and
+// stderrEnv to its standard error, and exits with the status of exitEnv. As
+// claude agents, it writes agentsEnv to its standard output, and exits with 0;
+// as claude respawn, it exits with the status of respawnExitEnv. When envOutEnv
+// is set, it writes the ANTIGRAVITY_* variables that it received to that file.
 const (
 	fakeEnv        = "AGORA_CLI_FAKE"
 	argsEnv        = "AGORA_CLI_FAKE_ARGS"
+	envOutEnv      = "AGORA_CLI_FAKE_ENV"
 	stdoutEnv      = "AGORA_CLI_FAKE_STDOUT"
 	stderrEnv      = "AGORA_CLI_FAKE_STDERR"
 	exitEnv        = "AGORA_CLI_FAKE_EXIT"
@@ -59,6 +61,18 @@ func runFake() int {
 			return 99
 		}
 		if _, err := f.Write(append(b, '\n')); err != nil || f.Close() != nil {
+			return 99
+		}
+	}
+	if path := os.Getenv(envOutEnv); path != "" {
+		got := map[string]string{}
+		for _, k := range []string{"ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA"} {
+			if v, ok := os.LookupEnv(k); ok {
+				got[k] = v
+			}
+		}
+		b, err := json.Marshal(got)
+		if err != nil || os.WriteFile(path, b, 0o644) != nil {
 			return 99
 		}
 	}
@@ -191,8 +205,8 @@ func nothing(t *testing.T, what string, got <-chan sent) {
 }
 
 // poisonProcessEnv points the process's own variables that name a Claude
-// Code or Codex session at a socket that fails the test if it gets anything,
-// so that a command that read them, rather than its Env, would be caught and
+// Code, Codex, or Antigravity session at values that fail or are caught, so
+// that a command that read them, rather than its Env, would be caught and
 // would never reach a session that really runs where the tests do.
 func poisonProcessEnv(t *testing.T) {
 	t.Helper()
@@ -202,6 +216,11 @@ func poisonProcessEnv(t *testing.T) {
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "from-the-process")
 	t.Setenv("CLAUDE_CONFIG_DIR", testdir.New(t))
 	t.Setenv("CODEX_THREAD_ID", "from-the-process")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "from-the-process")
+	t.Setenv("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:1")
+	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "from-the-process")
+	t.Setenv("ANTIGRAVITY_AGENTAPI_EXE", filepath.Join(testdir.New(t), "poison-agy"))
+	t.Setenv("ANTIGRAVITY_SOURCE_METADATA", `{"from":"process"}`)
 	t.Cleanup(func() { nothing(t, "the process's own session", got) })
 }
 
@@ -239,11 +258,13 @@ func writeSessionFile(t *testing.T, configDir, name string, file map[string]any)
 	}
 }
 
-// ids of the session that runs join, of another, and of a Codex thread.
+// ids of the session that runs join, of another, of a Codex thread, and of
+// an Antigravity conversation.
 const (
 	self   = "61c6fd28-0000-4000-8000-000000000001"
 	other  = "7e9a1b22-0000-4000-8000-000000000002"
 	thread = "019a2b3c-0000-7000-8000-000000000003"
+	conv   = "5431c83e-0000-4000-8000-000000000004"
 )
 
 // news is the envelope for member in room dev that has the unread lines.
@@ -272,9 +293,9 @@ func (e *testEnv) joinRoom(t *testing.T, tweak func(*Env), args ...string) *join
 	return j
 }
 
-// withPrograms makes program the claude and the codex that join runs.
+// withPrograms makes program the claude, codex, and agy that join runs.
 func withPrograms(program string) func(*Env) {
-	return func(env *Env) { env.ClaudeProgram, env.CodexProgram = program, program }
+	return func(env *Env) { env.ClaudeProgram, env.CodexProgram, env.AgyProgram = program, program, program }
 }
 
 // withGOOS makes goos the operating system.
@@ -551,7 +572,7 @@ func TestJoinClaudeCodeOnWindows(t *testing.T) {
 func (e *testEnv) choose(t *testing.T, out io.Writer, tweak func(*Env), args ...string) (delivery, error) {
 	t.Helper()
 	env := e.env(nil, strings.NewReader(""), io.Discard, io.Discard)
-	env.ClaudeProgram, env.CodexProgram = "CLAUDE", "CODEX"
+	env.ClaudeProgram, env.CodexProgram, env.AgyProgram = "CLAUDE", "CODEX", "AGY"
 	if tweak != nil {
 		tweak(&env)
 	}
@@ -1044,4 +1065,199 @@ func TestClaudeResumeOncePerStop(t *testing.T) {
 		t.Errorf("claude ran %d times", n)
 	}
 	nothing(t, "the first socket", got)
+}
+
+// An Antigravity conversation's join delivers through agy agentapi
+// send-message, passing ANTIGRAVITY_LS_ADDRESS and ANTIGRAVITY_CSRF_TOKEN
+// from join's Env and clearing CONVERSATION_ID and SOURCE_METADATA.
+func TestJoinSendsToAntigravity(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	e.vars["ANTIGRAVITY_CONVERSATION_ID"] = conv
+	e.vars["ANTIGRAVITY_LS_ADDRESS"] = "localhost:46745"
+	e.vars["ANTIGRAVITY_CSRF_TOKEN"] = "csrf-1"
+	program, runs := fake(t, 0)
+	envPath := filepath.Join(testdir.New(t), "env.json")
+	t.Setenv(envOutEnv, envPath)
+
+	// auto chooses antigravity for an Antigravity session.
+	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with antigravity\n") })
+	e.say(t, "@antigravity/reviewer can you check?")
+	eventually(t, "marked it delivered", func() bool { return e.cursor(t) == 1 })
+	want := []string{"agentapi", "send-message", "--", conv, news("antigravity/reviewer", "  #1 human/alice: @antigravity/reviewer can you check?")}
+	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
+		t.Errorf("agy ran with %q, want once with %q", got, want)
+	}
+	b, err := os.ReadFile(envPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotEnv map[string]string
+	if err := json.Unmarshal(b, &gotEnv); err != nil {
+		t.Fatal(err)
+	}
+	if gotEnv["ANTIGRAVITY_LS_ADDRESS"] != "localhost:46745" || gotEnv["ANTIGRAVITY_CSRF_TOKEN"] != "csrf-1" {
+		t.Errorf("child env = %v", gotEnv)
+	}
+	if _, ok := gotEnv["ANTIGRAVITY_CONVERSATION_ID"]; ok {
+		t.Errorf("ANTIGRAVITY_CONVERSATION_ID leaked into child env: %v", gotEnv)
+	}
+	if _, ok := gotEnv["ANTIGRAVITY_SOURCE_METADATA"]; ok {
+		t.Errorf("ANTIGRAVITY_SOURCE_METADATA leaked into child env: %v", gotEnv)
+	}
+	stopped(t, j)
+}
+
+// A failed agy agentapi send-message marks nothing, reports the JSON error
+// from standard output, and is tried again.
+func TestJoinAntigravityFails(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	e.vars["ANTIGRAVITY_CONVERSATION_ID"] = conv
+	e.vars["ANTIGRAVITY_LS_ADDRESS"] = "localhost:46745"
+	e.vars["ANTIGRAVITY_CSRF_TOKEN"] = "csrf-1"
+	program, _ := fake(t, 1)
+	t.Setenv(stdoutEnv, `{"response":{},"error":"rpc error: code = Unavailable desc = connection refused"}`)
+
+	j := e.joinRoom(t, withPrograms(program), "--name", "reviewer", "--deliver", "antigravity")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with antigravity\n") })
+	e.say(t, "@antigravity/reviewer can you check?")
+	eventually(t, "tried again", func() bool {
+		return strings.Contains(j.err.String(), "connection refused") && strings.Contains(j.err.String(), "trying again in 1s")
+	})
+	if c := e.cursor(t); c != 0 {
+		t.Errorf("cursor after a delivery that failed = %d", c)
+	}
+	stopped(t, j)
+}
+
+// Antigravity delivery selection: explicit --deliver antigravity,
+// ANTIGRAVITY_AGENTAPI_EXE, auto, Windows, and flag refusals.
+func TestAntigravityDeliveryChoice(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	var out bytes.Buffer
+	printer := harness.Print{W: &out}
+	exePath := filepath.Join(e.home, "bin", "agy")
+	with := func(vars ...map[string]string) map[string]string {
+		m := map[string]string{}
+		for _, v := range vars {
+			for k, s := range v {
+				m[k] = s
+			}
+		}
+		return m
+	}
+	ls := map[string]string{"ANTIGRAVITY_LS_ADDRESS": "localhost:46745", "ANTIGRAVITY_CSRF_TOKEN": "tok-agy"}
+	agy := with(ls, map[string]string{"ANTIGRAVITY_CONVERSATION_ID": conv})
+	socket := map[string]string{"CLAUDE_CODE_MESSAGING_SOCKET": "/run/cc/1.sock", "CLAUDE_CODE_MESSAGING_TOKEN": "tok"}
+	windows := withGOOS("windows")
+	noAgyProgram := func(env *Env) { env.AgyProgram = "" }
+
+	cases := []struct {
+		name      string
+		vars      map[string]string
+		tweak     func(*Env)
+		args      []string
+		want      harness.Deliverer
+		mode, why string
+		err       string
+		usage     bool
+	}{
+		{name: "antigravity: ANTIGRAVITY_CONVERSATION_ID", vars: agy, args: []string{"--deliver", "antigravity"},
+			want: harness.AntigravitySend{Program: "AGY", Conversation: conv, Address: "localhost:46745", Token: "tok-agy"}, mode: "antigravity"},
+		{name: "antigravity: --session", vars: agy, args: []string{"--deliver", "antigravity", "--session", other},
+			want: harness.AntigravitySend{Program: "AGY", Conversation: other, Address: "localhost:46745", Token: "tok-agy"}, mode: "antigravity"},
+		{name: "antigravity: ANTIGRAVITY_AGENTAPI_EXE when absolute", vars: with(agy, map[string]string{"ANTIGRAVITY_AGENTAPI_EXE": exePath}), tweak: noAgyProgram, args: []string{"--deliver", "antigravity"},
+			want: harness.AntigravitySend{Program: exePath, Conversation: conv, Address: "localhost:46745", Token: "tok-agy"}, mode: "antigravity"},
+		{name: "antigravity: relative ANTIGRAVITY_AGENTAPI_EXE ignored", vars: with(agy, map[string]string{"ANTIGRAVITY_AGENTAPI_EXE": "relative/agy"}), tweak: noAgyProgram, args: []string{"--deliver", "antigravity"},
+			want: harness.AntigravitySend{Program: "", Conversation: conv, Address: "localhost:46745", Token: "tok-agy"}, mode: "antigravity"},
+		{name: "antigravity: on Windows too", vars: agy, tweak: windows, args: []string{"--deliver", "antigravity"},
+			want: harness.AntigravitySend{Program: "AGY", Conversation: conv, Address: "localhost:46745", Token: "tok-agy"}, mode: "antigravity"},
+		{name: "antigravity: --resume refused", vars: agy, args: []string{"--deliver", "antigravity", "--resume"},
+			usage: true, err: "--resume isn't for --deliver antigravity"},
+		{name: "antigravity: no conversation", vars: ls, args: []string{"--deliver", "antigravity"},
+			err: "--deliver antigravity needs a conversation"},
+		{name: "antigravity: no address", vars: map[string]string{"ANTIGRAVITY_CONVERSATION_ID": conv, "ANTIGRAVITY_CSRF_TOKEN": "tok-agy"}, args: []string{"--deliver", "antigravity"},
+			err: "--deliver antigravity needs ANTIGRAVITY_LS_ADDRESS"},
+		{name: "antigravity: no token", vars: map[string]string{"ANTIGRAVITY_CONVERSATION_ID": conv, "ANTIGRAVITY_LS_ADDRESS": "localhost:46745"}, args: []string{"--deliver", "antigravity"},
+			err: "--deliver antigravity needs ANTIGRAVITY_CSRF_TOKEN"},
+
+		{name: "auto: Antigravity session", vars: agy, args: nil,
+			want: harness.AntigravitySend{Program: "AGY", Conversation: conv, Address: "localhost:46745", Token: "tok-agy"}, mode: "antigravity"},
+		{name: "auto: Antigravity on Windows even with Claude socket", vars: with(socket, agy), tweak: windows, args: nil,
+			want: harness.AntigravitySend{Program: "AGY", Conversation: conv, Address: "localhost:46745", Token: "tok-agy"}, mode: "antigravity"},
+		{name: "auto: Antigravity with --session", vars: agy, args: []string{"--session", other},
+			want: harness.AntigravitySend{Program: "AGY", Conversation: other, Address: "localhost:46745", Token: "tok-agy"}, mode: "antigravity"},
+		{name: "auto: Antigravity sidecar with --as and --session", vars: ls, args: []string{"--as", "antigravity/" + other, "--session", other},
+			want: harness.AntigravitySend{Program: "AGY", Conversation: other, Address: "localhost:46745", Token: "tok-agy"}, mode: "antigravity"},
+		{name: "auto: Antigravity with --resume refused", vars: agy, args: []string{"--resume"},
+			usage: true, err: "--resume isn't for --deliver antigravity"},
+		{name: "auto: human inside Antigravity chooses print", vars: agy, args: []string{"--as", "human/alice"},
+			want: printer, mode: "print", why: "not antigravity: the identity's harness isn't antigravity"},
+		{name: "auto: Codex identity inside Antigravity chooses codex", vars: agy, args: []string{"--as", "codex/ops", "--session", thread},
+			want: harness.CodexQueue{Program: "CODEX", Thread: thread}, mode: "codex"},
+		{name: "auto: Antigravity without address chooses print", vars: map[string]string{"ANTIGRAVITY_CONVERSATION_ID": conv, "ANTIGRAVITY_CSRF_TOKEN": "tok-agy"}, args: nil,
+			want: printer, mode: "print", why: "not antigravity: ANTIGRAVITY_LS_ADDRESS isn't set"},
+		{name: "auto: Antigravity without token chooses print", vars: map[string]string{"ANTIGRAVITY_CONVERSATION_ID": conv, "ANTIGRAVITY_LS_ADDRESS": "localhost:46745"}, args: nil,
+			want: printer, mode: "print", why: "not antigravity: ANTIGRAVITY_CSRF_TOKEN isn't set"},
+		{name: "auto: Antigravity identity without conversation chooses print", vars: ls, args: []string{"--as", "antigravity/reviewer"},
+			want: printer, mode: "print", why: "not antigravity: no Antigravity conversation is known"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e.vars = with(c.vars)
+			e.vars["HOME"], e.vars["USERPROFILE"] = e.home, e.home
+			out.Reset()
+			d, err := e.choose(t, &out, c.tweak, c.args...)
+			if c.err != "" {
+				var u usageError
+				if err == nil || !strings.Contains(err.Error(), c.err) || errors.As(err, &u) != c.usage {
+					t.Fatalf("error = %v (usage %v), want one with %q (usage %v)", err, errors.As(err, &u), c.err, c.usage)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(d.Deliverer, c.want) || d.mode != c.mode || (c.why != "" && !strings.Contains(d.why, c.why)) || (c.why == "" && d.why != "") {
+				t.Errorf("delivery = %#v, %q, %q; want %#v, %q, containing %q", d.Deliverer, d.mode, d.why, c.want, c.mode, c.why)
+			}
+		})
+	}
+}
+
+// agy agentapi send-message runs with ANTIGRAVITY_AGENTAPI_EXE when set, and
+// CLI exit statuses match usage vs failure for antigravity flags.
+func TestAntigravityJoinCommandErrorsAndExe(t *testing.T) {
+	poisonProcessEnv(t)
+	e := newEnv(t)
+	e.room(t)
+	program, runs := fake(t, 0)
+	e.vars["ANTIGRAVITY_CONVERSATION_ID"] = conv
+	e.vars["ANTIGRAVITY_LS_ADDRESS"] = "localhost:46745"
+	e.vars["ANTIGRAVITY_CSRF_TOKEN"] = "csrf-exe"
+	e.vars["ANTIGRAVITY_AGENTAPI_EXE"] = program
+
+	// Without setting Env.AgyProgram, join uses ANTIGRAVITY_AGENTAPI_EXE.
+	j := e.joinRoom(t, nil, "--name", "ops", "--deliver", "antigravity")
+	eventually(t, "joined", func() bool { return strings.Contains(j.err.String(), "delivering with antigravity\n") })
+	e.say(t, "@antigravity/ops check")
+	eventually(t, "delivered", func() bool { return e.cursor(t) == 1 })
+	want := []string{"agentapi", "send-message", "--", conv, news("antigravity/ops", "  #1 human/alice: @antigravity/ops check")}
+	if got := runs(); len(got) != 1 || !slices.Equal(got[0], want) {
+		t.Errorf("ANTIGRAVITY_AGENTAPI_EXE ran with %q, want once with %q", got, want)
+	}
+	stopped(t, j)
+
+	e.mustFail(t, 2, "--resume isn't for --deliver antigravity", "room", "join", "dev", "--deliver", "antigravity", "--resume")
+	delete(e.vars, "ANTIGRAVITY_CSRF_TOKEN")
+	e.mustFail(t, 1, "--deliver antigravity needs ANTIGRAVITY_CSRF_TOKEN", "room", "join", "dev", "--deliver", "antigravity")
+	delete(e.vars, "ANTIGRAVITY_LS_ADDRESS")
+	e.mustFail(t, 1, "--deliver antigravity needs ANTIGRAVITY_LS_ADDRESS", "room", "join", "dev", "--deliver", "antigravity")
+	delete(e.vars, "ANTIGRAVITY_CONVERSATION_ID")
+	e.mustFail(t, 1, "--deliver antigravity needs a conversation", "room", "join", "dev", "--deliver", "antigravity", "--as", "antigravity/ops")
 }

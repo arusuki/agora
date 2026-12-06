@@ -44,10 +44,11 @@ type Env struct {
 	// is a terminal when it is a file that is a character device.
 	StdinIsTerminal func() bool
 	Stdout, Stderr  io.Writer
-	// ClaudeProgram and CodexProgram are the executables that agora room
-	// join runs to deliver into Claude Code and Codex; empty means claude
-	// and codex, found on the PATH.
-	ClaudeProgram, CodexProgram string
+	// ClaudeProgram, CodexProgram, and AgyProgram are the executables that
+	// agora room join runs to deliver into Claude Code, Codex, and
+	// Antigravity; empty means claude, codex, and ANTIGRAVITY_AGENTAPI_EXE
+	// else agy, found on the PATH.
+	ClaudeProgram, CodexProgram, AgyProgram string
 	// ClaudeResumeWait is how long agora room join --resume waits for a
 	// Claude Code session that it respawned or resumed to listen; zero means
 	// a minute.

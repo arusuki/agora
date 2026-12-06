@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -123,6 +126,109 @@ func (c CodexQueue) Deliver(ctx context.Context, text string) error {
 	return run(ctx, "codex queue", or(c.Program, "codex"), args...)
 }
 
+// AntigravitySend delivers into an Antigravity conversation through its
+// running language server: agy agentapi send-message -- CONVERSATION TEXT.
+// Exit status 0 means accepted by the language server, not read.
+type AntigravitySend struct {
+	// Program is the Antigravity executable that handles the agentapi
+	// subcommand, such as ANTIGRAVITY_AGENTAPI_EXE, or agy when empty.
+	Program string
+	// Conversation is the id of the conversation to deliver to.
+	Conversation string
+	// Address and Token are the language server's ANTIGRAVITY_LS_ADDRESS
+	// and ANTIGRAVITY_CSRF_TOKEN, passed to the program in its environment.
+	Address, Token string
+}
+
+// Deliver runs the program, passing Address and Token in its environment and
+// clearing ANTIGRAVITY_CONVERSATION_ID and ANTIGRAVITY_SOURCE_METADATA so
+// that Antigravity delivers text as a system message. A failure reports the
+// JSON error on standard output when there is one, else standard error or
+// standard output.
+func (a AntigravitySend) Deliver(ctx context.Context, text string) error {
+	if a.Conversation == "" {
+		return errors.New("harness: no Antigravity conversation to send to")
+	}
+	if a.Address == "" {
+		return errors.New("harness: no Antigravity language server address")
+	}
+	if a.Token == "" {
+		return errors.New("harness: no Antigravity CSRF token")
+	}
+	env := envWith(os.Environ(), map[string]string{
+		"ANTIGRAVITY_LS_ADDRESS": a.Address,
+		"ANTIGRAVITY_CSRF_TOKEN": a.Token,
+	}, "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA")
+	const label = "agy agentapi send-message"
+	out, err := runCmd(ctx, label, or(a.Program, "agy"), env,
+		"agentapi", "send-message", "--", a.Conversation, text)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	if msg := agentapiError(out.stdout); msg != "" {
+		return formatCmdError(label, err, msg)
+	}
+	if strings.TrimSpace(out.stderr) == "" {
+		if msg := strings.TrimSpace(out.stdout); msg != "" {
+			return formatCmdError(label, err, msg)
+		}
+	}
+	return err
+}
+
+// agentapiError extracts the trimmed error message from the JSON object that
+// agy agentapi writes to standard output on failure, or "" if there is none.
+func agentapiError(stdout string) string {
+	var body struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal([]byte(stdout), &body) != nil {
+		return ""
+	}
+	return strings.TrimSpace(body.Error)
+}
+
+// formatCmdError reports a failed program with msg, unwrapping any earlier
+// label so the returned error still wraps the *exec.ExitError without
+// duplicating the prefix.
+func formatCmdError(label string, err error, msg string) error {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return fmt.Errorf("harness: %s: %w: %s", label, ee, msg)
+	}
+	return fmt.Errorf("harness: %s: %w: %s", label, err, msg)
+}
+
+// envWith returns base with the variables in set replaced or added and those
+// in drop removed. Variable names match case-insensitively, as Windows' do.
+func envWith(base []string, set map[string]string, drop ...string) []string {
+	omit := func(k string) bool {
+		for name := range set {
+			if strings.EqualFold(k, name) {
+				return true
+			}
+		}
+		for _, name := range drop {
+			if strings.EqualFold(k, name) {
+				return true
+			}
+		}
+		return false
+	}
+	env := make([]string, 0, len(base)+len(set))
+	for _, entry := range base {
+		k, _, ok := strings.Cut(entry, "=")
+		if ok && omit(k) {
+			continue
+		}
+		env = append(env, entry)
+	}
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		env = append(env, k+"="+set[k])
+	}
+	return env
+}
+
 func or(s, def string) string {
 	if s == "" {
 		return def
@@ -177,7 +283,15 @@ func run(ctx context.Context, label, program string, args ...string) error {
 // done, and returns what it wrote. The error of a failure says what it was,
 // label, and what the program wrote to its standard error.
 func runOutput(ctx context.Context, label, program string, args ...string) (output, error) {
+	return runCmd(ctx, label, program, nil, args...)
+}
+
+// runCmd is runOutput with an explicit process environment when env isn't nil.
+func runCmd(ctx context.Context, label, program string, env []string, args ...string) (output, error) {
 	cmd := exec.CommandContext(ctx, program, args...)
+	if env != nil {
+		cmd.Env = env
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	cmd.WaitDelay = waitDelay

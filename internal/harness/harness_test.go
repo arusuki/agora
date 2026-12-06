@@ -31,6 +31,7 @@ import (
 const (
 	fakeEnv   = "AGORA_HARNESS_FAKE"
 	argsEnv   = "AGORA_HARNESS_ARGS"
+	envOutEnv = "AGORA_HARNESS_ENV"
 	stdoutEnv = "AGORA_HARNESS_STDOUT"
 	stderrEnv = "AGORA_HARNESS_STDERR"
 	exitEnv   = "AGORA_HARNESS_EXIT"
@@ -52,6 +53,18 @@ func fakeProgram(mode string) int {
 	}
 	if path := os.Getenv(argsEnv); path != "" {
 		b, err := json.Marshal(os.Args[1:])
+		if err != nil || os.WriteFile(path, b, 0o644) != nil {
+			return 99
+		}
+	}
+	if path := os.Getenv(envOutEnv); path != "" {
+		got := map[string]string{}
+		for _, k := range []string{"ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_CONVERSATION_ID", "ANTIGRAVITY_SOURCE_METADATA"} {
+			if v, ok := os.LookupEnv(k); ok {
+				got[k] = v
+			}
+		}
+		b, err := json.Marshal(got)
 		if err != nil || os.WriteFile(path, b, 0o644) != nil {
 			return 99
 		}
@@ -687,5 +700,163 @@ func TestFindClaudeSession(t *testing.T) {
 	}
 	if _, err := FindClaudeSession("", func(ClaudeSession) bool { return true }); err == nil || errors.Is(err, ErrNotRunning) {
 		t.Errorf("no configuration directory: error = %v", err)
+	}
+}
+
+func TestAntigravitySendArgumentsAndEnv(t *testing.T) {
+	// Poison the process's own Antigravity variables so the test proves
+	// AntigravitySend passes Address and Token from its fields and clears
+	// CONVERSATION_ID and SOURCE_METADATA.
+	t.Setenv("ANTIGRAVITY_LS_ADDRESS", "localhost:1")
+	t.Setenv("ANTIGRAVITY_CSRF_TOKEN", "process-token")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "process-conv")
+	t.Setenv("ANTIGRAVITY_SOURCE_METADATA", `{"tool":{"stepIndex":1}}`)
+
+	program, args := fake(t, "", 0)
+	envPath := filepath.Join(testdir.New(t), "env.json")
+	t.Setenv(envOutEnv, envPath)
+
+	cases := []struct {
+		name, conv, text string
+	}{
+		{"awkward envelope", "5431c83e-0000-4000-8000-000000000001", awkward},
+		{"option-like id and text", "--as-user", "-not-a-flag\nsecond line"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := AntigravitySend{
+				Program:      program,
+				Conversation: c.conv,
+				Address:      "localhost:46745",
+				Token:        "csrf-secret",
+			}
+			if err := d.Deliver(t.Context(), c.text); err != nil {
+				t.Fatal(err)
+			}
+			wantArgs := []string{"agentapi", "send-message", "--", c.conv, c.text}
+			if got, ran := args(); !ran || !slices.Equal(got, wantArgs) {
+				t.Errorf("arguments = %q (ran %v), want %q", got, ran, wantArgs)
+			}
+			b, err := os.ReadFile(envPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var gotEnv map[string]string
+			if err := json.Unmarshal(b, &gotEnv); err != nil {
+				t.Fatal(err)
+			}
+			if gotEnv["ANTIGRAVITY_LS_ADDRESS"] != "localhost:46745" || gotEnv["ANTIGRAVITY_CSRF_TOKEN"] != "csrf-secret" {
+				t.Errorf("child env = %v, want Address and Token from struct", gotEnv)
+			}
+			if _, ok := gotEnv["ANTIGRAVITY_CONVERSATION_ID"]; ok {
+				t.Errorf("ANTIGRAVITY_CONVERSATION_ID leaked into child env: %v", gotEnv)
+			}
+			if _, ok := gotEnv["ANTIGRAVITY_SOURCE_METADATA"]; ok {
+				t.Errorf("ANTIGRAVITY_SOURCE_METADATA leaked into child env: %v", gotEnv)
+			}
+		})
+	}
+}
+
+func TestAntigravitySendErrors(t *testing.T) {
+	cases := []struct {
+		name, stdout, stderr string
+		exit                 int
+		wantSuffix           string
+		noTrailingColon      bool
+	}{
+		{
+			name:       "json error on stdout",
+			stdout:     `{"response":{},"error":"rpc error: code = Unavailable desc = connection refused"}` + "\n",
+			exit:       1,
+			wantSuffix: ": rpc error: code = Unavailable desc = connection refused",
+		},
+		{
+			name:       "json error without response object",
+			stdout:     "{\n  \"error\": \"ANTIGRAVITY_LS_ADDRESS is not set\"\n}\n",
+			exit:       1,
+			wantSuffix: ": ANTIGRAVITY_LS_ADDRESS is not set",
+		},
+		{
+			name:       "json error wins over flag usage on stderr",
+			stdout:     `{"response":{},"error":"failed to parse args: flag provided but not defined: -x"}`,
+			stderr:     "flag provided but not defined: -x\nUsage of send-message:\n",
+			exit:       1,
+			wantSuffix: ": failed to parse args: flag provided but not defined: -x",
+		},
+		{
+			name:       "stderr when stdout is empty",
+			stderr:     "  ls unreachable\n\n",
+			exit:       3,
+			wantSuffix: ": ls unreachable",
+		},
+		{
+			name:       "plain stdout when stderr is empty",
+			stdout:     "  unexpected failure\n",
+			exit:       2,
+			wantSuffix: ": unexpected failure",
+		},
+		{
+			name:            "empty output",
+			exit:            1,
+			noTrailingColon: true,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			program, _ := fake(t, c.stderr, c.exit)
+			t.Setenv(stdoutEnv, c.stdout)
+			err := AntigravitySend{Program: program, Conversation: "c1", Address: "localhost:1", Token: "t1"}.Deliver(t.Context(), "hello")
+			var ee *exec.ExitError
+			if !errors.As(err, &ee) || ee.ExitCode() != c.exit {
+				t.Fatalf("error = %v, want exit status %d", err, c.exit)
+			}
+			if errors.Is(err, ErrNotRunning) {
+				t.Errorf("a program's failure is not ErrNotRunning: %v", err)
+			}
+			if strings.Count(err.Error(), "agy agentapi send-message") != 1 {
+				t.Errorf("error = %q, want label once", err)
+			}
+			if c.wantSuffix != "" && !strings.HasSuffix(err.Error(), c.wantSuffix) {
+				t.Errorf("error = %q, want suffix %q", err, c.wantSuffix)
+			}
+			if c.noTrailingColon && strings.HasSuffix(err.Error(), ": ") {
+				t.Errorf("error without output = %q", err)
+			}
+		})
+	}
+}
+
+func TestAntigravitySendDefaultNameAndValidation(t *testing.T) {
+	t.Setenv("PATH", testdir.New(t))
+	err := AntigravitySend{Conversation: "c1", Address: "localhost:1", Token: "t1"}.Deliver(t.Context(), "hello")
+	if err == nil || !strings.Contains(err.Error(), `"agy"`) {
+		t.Errorf("agy by default: error = %v, want one that names agy", err)
+	}
+
+	program, args := fake(t, "", 0)
+	for name, d := range map[string]AntigravitySend{
+		"no conversation": {Program: program, Address: "localhost:1", Token: "t1"},
+		"no address":      {Program: program, Conversation: "c1", Token: "t1"},
+		"no token":        {Program: program, Conversation: "c1", Address: "localhost:1"},
+	} {
+		if err := d.Deliver(t.Context(), "hello"); err == nil {
+			t.Errorf("%s: delivered", name)
+		}
+	}
+	if got, ran := args(); ran {
+		t.Errorf("the program ran with %q", got)
+	}
+}
+
+func TestAntigravitySendHonoursContext(t *testing.T) {
+	program, _ := fake(t, "", 0)
+	t.Setenv(blockEnv, "1")
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := AntigravitySend{Program: program, Conversation: "c1", Address: "localhost:1", Token: "t1"}.Deliver(ctx, "hello")
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 10*time.Second {
+		t.Errorf("a program that runs on: error %v after %v", err, time.Since(start))
 	}
 }

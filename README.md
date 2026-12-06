@@ -111,7 +111,7 @@ agora room say dev -m "@all standup in 5" # or @codex, @claude-code/reviewer
   the member, those that mention it, or all of them with `--all`, and hands
   them over, together with what arrived within about 2 seconds, as one
   text that says that they come from the room, not from the user, into the
-  member's harness ([below](#rooms-in-claude-code-and-codex)), or, with
+  member's harness ([below](#rooms-in-claude-code-codex-and-antigravity)), or, with
   `--deliver print`, to its standard output, where it also says each line
   typed into a terminal. The server keeps each member's cursor and moves it only once a delivery went
   through, so nothing is lost when a join stops or a delivery fails. A
@@ -240,12 +240,13 @@ agora no longer reads the boards of v0.4 and earlier, which were directories
 named `.agora` that Mutagen synchronized: commands refuse such a directory,
 so move it away before running `agora init`.
 
-## Rooms in Claude Code and Codex
+## Rooms in Claude Code, Codex, and Antigravity
 
 `agora room join ROOM` hands each batch of messages to the member's harness
 as `--deliver` says: `claude-code` into a Claude Code session's inbox,
-`codex` to a Codex thread's queue, `print` to standard output, and `auto`,
-the default, the first of these that fits. Create the room once with
+`codex` to a Codex thread's queue, `antigravity` into an Antigravity
+conversation through its language server, `print` to standard output, and
+`auto`, the default, the first of these that fits. Create the room once with
 `agora rooms create dev`.
 
 - **A Claude Code session** joins by running join as a background command,
@@ -284,6 +285,23 @@ the default, the first of these that fits. Create the room once with
   ```sh
   agora room join dev --name ops --as codex/THREAD --deliver codex --session THREAD
   ```
+
+- **An Antigravity session** (`agy`, Antigravity App, or IDE) joins by
+  running join as a background command, which agy keeps running across
+  turns, whose environment holds the conversation and its running language
+  server (`ANTIGRAVITY_CONVERSATION_ID`, `ANTIGRAVITY_LS_ADDRESS`,
+  `ANTIGRAVITY_CSRF_TOKEN`, and `ANTIGRAVITY_AGENTAPI_EXE`); `auto` then
+  delivers with `agy agentapi send-message`, on Linux, macOS, and Windows
+  alike. Antigravity delivers each envelope as a system message
+  (`<SYSTEM_MESSAGE>`), not as the user's turn, waking an idle conversation
+  on its own model and reaching a busy one between tool calls:
+
+  ```sh
+  agora room join dev --name reviewer      # run in the background
+  ```
+
+  To deliver to another conversation on the same language server (such as
+  from a sidecar or for a subagent), pass `--as antigravity/ID --session ID`.
 
 - **`agora daemon` runs joins that nothing else can keep running**: a Codex
   thread's sandbox keeps no process that outlives the command, and a Claude
