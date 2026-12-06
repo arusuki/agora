@@ -122,7 +122,7 @@ machine, and none of it is checked:
 - Whether `[sandbox_workspace_write] network_access = true`, which
   agora-skill's setup has Codex users set so that agora reaches its server,
   also lets a command connect to a Unix socket, on macOS or on Linux, isn't
-  documented.
+  documented; on macOS it does (see below).
 
 To check, on the Mac of 0101's Background (Codex CLI 0.173.0 or later),
 with a build of 0116: with `network_access = true` only, and then with a
@@ -130,6 +130,43 @@ permission profile that allows the daemon directory, whether `agora room
 join ROOM --name ops --detach` from a Codex thread reaches a daemon started
 in a terminal; what it says when it can't; and that the daemon's `codex
 queue` then reaches the thread as join's did in 0101's Background.
+
+## Background: the daemon and Codex, checked on a Mac (2026-12-06, Codex CLI 0.174.0, macOS 15.7.3 arm64)
+
+With agora `v0.9.1-0.20261206094246-acca811a8d07` (0116), a server and a
+daemon of the test's own, `AGORA_DAEMON_DIR` in the test's directory and
+outside the thread's working directory `work/`, and a Codex TUI with
+`sandbox_mode = "workspace-write"` and `[sandbox_workspace_write]
+network_access = true`, without a permission profile:
+
+- From the thread's sandbox, `agora daemon status` reached the daemon's
+  socket, a path of 75 bytes outside the sandbox's writable roots, without
+  asking for approval, and `agora room join dev --name ops --detach`
+  returned 0 within about 30 ms. The directory was `drwx------`, the socket
+  `srw-------`; a second `agora daemon` failed with status 1, naming the
+  first one's version.
+- A mention of `codex/ops` reached the idle thread through the daemon's
+  `codex queue` about 8 s after it was said; the thread's reply was
+  `codex/ops … via codex/01a24ac1`, with the thread's model, as in 0101's
+  Background, and wasn't delivered back.
+- A message said while the daemon was stopped was delivered once it was
+  started again, which said `1 join to run again`, and the thread started
+  a turn about 10 s after the start and replied.
+- `--detach --resume` replaced the daemon's join of the member. With the
+  TUI closed, the daemon's `codex queue --resume` ran a turn without it,
+  and the reply was in the room 12 s after the message. Opening the thread
+  with `codex resume` afterwards showed that turn, and Codex said that the
+  thread was open in another app.
+- `agora room leave --member codex/ops`, by a person, stopped the daemon's
+  join for good, and `daemon.json` was left with no joins.
+- Ctrl-C on `agora daemon 2>&1 | tee -a FILE` interrupts tee too, so that
+  the daemon's last lines, written as it stops, were lost; with
+  `| (trap '' INT; exec tee -a FILE)`, they were there, and the daemon and
+  tee exited 0. The daemon did as specified either way: its socket was
+  removed and its file kept.
+- Not checked: a permission profile (`default_permissions`), with or
+  without the socket in `[permissions.NAME.network.unix_sockets]`, nor
+  Linux.
 
 Follow-ups: 0116 implements it. Then, in agora-skill, the room skill has
 Codex join with `--detach`, rather than give the user a command for each
