@@ -13,7 +13,7 @@ import (
 // roomOpts are room's own flags; --name and --all are markOpts'.
 type roomOpts struct {
 	deliver, session, after, member string
-	resume                          bool
+	resume, detached                bool
 }
 
 var roomsCommand = command{
@@ -25,7 +25,7 @@ var roomsCommand = command{
 	},
 }
 
-const roomArgs = "(join ROOM [--name NAME] [--deliver MODE] [--session ID] [--all] [--resume] | say ROOM [-m BODY | -f FILE] | log ROOM [-n N] [--after ID] | who ROOM | leave ROOM [--member HARNESS/NAME])"
+const roomArgs = "(join ROOM [--name NAME] [--deliver MODE] [--session ID] [--all] [--resume] [--detach] | say ROOM [-m BODY | -f FILE] | log ROOM [-n N] [--after ID] | who ROOM | leave ROOM [--member HARNESS/NAME])"
 
 var roomCommand = command{
 	name: "room", args: roomArgs,
@@ -37,6 +37,7 @@ var roomCommand = command{
 		fs.StringVar(&o.session, "session", "", "the harness's session `ID` to deliver to")
 		fs.BoolVar(&o.all, "all", false, "deliver every message but the member's own, not only those that reach it")
 		fs.BoolVar(&o.resume, "resume", false, "resume a session that isn't running to deliver to it")
+		fs.BoolVar(&o.detached, "detach", false, "hand delivering to agora daemon, and exit once joined")
 		bodyFlags(fs, o)
 		fs.IntVar(&o.limit, "n", post.DefaultLog, "at most `N` messages")
 		fs.StringVar(&o.after, "after", "", "the messages after message `ID`, 0 for the room's first")
@@ -50,7 +51,7 @@ var roomForms = map[string]struct {
 	flags []string
 	run   func(c *ctx, room string) error
 }{
-	"join":  {[]string{"name", "deliver", "session", "all", "resume"}, (*ctx).roomJoin},
+	"join":  {[]string{"name", "deliver", "session", "all", "resume", "detach"}, (*ctx).roomJoin},
 	"say":   {[]string{"m", "f"}, (*ctx).roomSay},
 	"log":   {[]string{"n", "after"}, (*ctx).roomLog},
 	"who":   {nil, (*ctx).roomWho},
@@ -62,7 +63,7 @@ func runRoom(c *ctx, args []string) error {
 	if !ok || len(args) != 2 {
 		return usagef("usage: agora room %s", roomArgs)
 	}
-	for _, f := range []string{"name", "deliver", "session", "all", "resume", "m", "f", "n", "after", "member"} {
+	for _, f := range []string{"name", "deliver", "session", "all", "resume", "detach", "m", "f", "n", "after", "member"} {
 		if c.o.set[f] && !slices.Contains(form.flags, f) {
 			return usagef("%s isn't for agora room %s", dashes(f), args[0])
 		}

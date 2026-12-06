@@ -211,6 +211,7 @@ var commands = []command{
 	waitCommand,
 	roomsCommand,
 	roomCommand,
+	daemonCommand,
 	backupCommand,
 	{name: "serve", args: "[--addr HOST:PORT] [--db FILE] [--as human/NAME]", summary: "run the server of the boards: the API and the web pages", run: runServe,
 		flags: func(fs *flag.FlagSet, o *opts) {

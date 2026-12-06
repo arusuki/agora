@@ -128,6 +128,9 @@ type claudeCode struct {
 	session, configDir string
 	// resume, if set, brings back a session that isn't running.
 	resume *claudeResume
+	// detached, for a join that the daemon runs, looks the session up by
+	// its id once its own socket can't be connected to.
+	detached bool
 }
 
 // Deliver delivers text into the session, bringing it back when it doesn't
@@ -136,7 +139,7 @@ func (d claudeCode) Deliver(ctx context.Context, text string) error {
 	if d.resume != nil {
 		return d.resume.deliver(ctx, d, text)
 	}
-	return toInbox(ctx, d.inbox, d.configDir, d.session, text, false)
+	return toInbox(ctx, d.inbox, d.configDir, d.session, text, d.detached)
 }
 
 // toInbox delivers text to the inbox of a session: to inbox, its own socket
@@ -144,12 +147,13 @@ func (d claudeCode) Deliver(ctx context.Context, text string) error {
 // in configDir name for session, looked up for each delivery, as one that
 // was resumed or restarted listens at a socket of its own. With lookup, a
 // session whose own socket is gone is looked up too, since it may have been
-// brought back. A session found by its id is delivered to without a token, so
-// that its crossSessionInbound setting decides whether it takes the text.
+// brought back; without an id, it isn't running. A session found by its id
+// is delivered to without a token, so that its crossSessionInbound setting
+// decides whether it takes the text.
 func toInbox(ctx context.Context, inbox harness.ClaudeInbox, configDir, session, text string, lookup bool) error {
 	if inbox.Socket != "" {
 		err := inbox.Deliver(ctx, text)
-		if !lookup || !errors.Is(err, harness.ErrNotRunning) {
+		if !lookup || session == "" || !errors.Is(err, harness.ErrNotRunning) {
 			return err
 		}
 	}

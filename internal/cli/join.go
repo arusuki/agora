@@ -51,6 +51,9 @@ func (c *ctx) roomJoin(roomID string) error {
 			return usagef("invalid --name %q: want 1 to 32 lowercase letters, digits and '-', starting with a letter, such as reviewer", c.o.name)
 		}
 	}
+	if c.o.detached {
+		return c.detachJoin(roomID)
+	}
 	// join writes as it goes, also with --json.
 	stdout := c.env.Stdout
 	d, err := c.delivery(stdout)
@@ -160,8 +163,12 @@ type joiner struct {
 	deliver   harness.Deliverer
 	text      func(post.RoomUnread) string
 	delivered func(post.RoomUnread) error
-	// log is where it says what it does, and what fails.
-	log io.Writer
+	// log is where it says what it does, and what fails. ok and failed, if
+	// set, are told of each round that succeeded, one that found nothing
+	// to deliver included, and of each failure that it tries again after.
+	log    io.Writer
+	ok     func()
+	failed func(error)
 	// window is how long it waits, once an answer has messages, for those
 	// that arrive meanwhile; pause how long it pauses after failures in a
 	// row.
@@ -184,6 +191,9 @@ func (j *joiner) run(ctx context.Context) error {
 			return nil
 		case err == nil || errors.Is(err, errNothing):
 			failures = 0
+			if j.ok != nil {
+				j.ok()
+			}
 			continue
 		case lost(err):
 			return fmt.Errorf("stopped delivering to %s in room %s: %w", j.member, j.room, err)
@@ -192,6 +202,9 @@ func (j *joiner) run(ctx context.Context) error {
 			return fmt.Errorf("stopped delivering to %s in room %s: %w; --deliver print writes the messages to standard output instead", j.member, j.room, err)
 		}
 		failures++
+		if j.failed != nil {
+			j.failed(err)
+		}
 		pause := j.pause(failures)
 		fmt.Fprintf(j.log, "agora: %v; trying again in %s\n", err, pause)
 		if !sleep(ctx, pause) {
