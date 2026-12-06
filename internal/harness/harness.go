@@ -5,7 +5,8 @@
 // the background, so that its inbox can be delivered to. It knows nothing
 // of what the text is: the caller, which hands it each one, picks the
 // deliverer, and passes in everything the deliverer needs, so that nothing
-// here reads the process's environment.
+// here reads the process's environment but to hand it on to the programs
+// that it runs.
 package harness
 
 import (

@@ -46,8 +46,9 @@ type Env struct {
 	Stdout, Stderr  io.Writer
 	// ClaudeProgram, CodexProgram, and AgyProgram are the executables that
 	// agora room join runs to deliver into Claude Code, Codex, and
-	// Antigravity; empty means claude, codex, and ANTIGRAVITY_AGENTAPI_EXE
-	// else agy, found on the PATH.
+	// Antigravity; empty means claude, codex, and agy, found on the PATH,
+	// but ANTIGRAVITY_AGENTAPI_EXE for Antigravity when it is an absolute
+	// path.
 	ClaudeProgram, CodexProgram, AgyProgram string
 	// ClaudeResumeWait is how long agora room join --resume waits for a
 	// Claude Code session that it respawned or resumed to listen; zero means
